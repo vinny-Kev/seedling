@@ -9,6 +9,8 @@ import {
 } from '../../identity/identityHelpers.js';
 import { sendMail } from '../../mail/mailer.js';
 import { templates } from '../../mail/templates.js';
+import { compareToPattern } from '../../util/validations.js';
+import { logger } from '../../util/breadcrumb.js';
 
 const regenerateSession = (req) => new Promise((resolve, reject) => {
     req.session.regenerate((error) => error ? reject(error) : resolve());
@@ -106,8 +108,7 @@ export const loginUser = async (req, res, next) => {
 // POST /auth/login/verify { challengeId, code }: finishes a step-up sign-in.
 export const verifyLoginStepUp = async (req, res, next) => {
     const { challengeId, code } = req.body ?? {};
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (typeof challengeId !== 'string' || !uuid.test(challengeId)) return sendError(res, 404, 'CHALLENGE_NOT_FOUND', 'This sign-in attempt is no longer valid. Sign in again.');
+    if (typeof challengeId !== 'string' || !compareToPattern(challengeId, 'uuid')) return sendError(res, 404, 'CHALLENGE_NOT_FOUND', 'This sign-in attempt is no longer valid. Sign in again.');
     if (typeof code !== 'string') return sendOtpError(res, 'INVALID');
     let client;
     try {
@@ -156,7 +157,7 @@ export const logoutUser = async (req, res, next) => {
                 tableName: 'session',
                 recordId: userId,
             })).catch(() => {
-                console.error(JSON.stringify({ event: 'logout_audit_failed', requestId: req.requestId }));
+                logger.error('audit_write_failed', { action: 'LOGOUT' });
             });
         }
         if (req.session) await destroySession(req);

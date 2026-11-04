@@ -1,5 +1,5 @@
 import { pool } from '../../db/pool.js';
-import { findMembershipRole } from '../../tenants/middleware/tenantAccessMiddleware.js';
+import { findMembershipRole } from '../../dbOps/tenantOps/membershipOps.js';
 import { tenantRoleHasPermission } from '../../tenants/tenantPermissions.js';
 import { parsePositiveId } from '../../util/validations.js';
 

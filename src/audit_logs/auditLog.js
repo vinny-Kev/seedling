@@ -8,6 +8,7 @@ export const auditLog = ({
     recordId = null,
     oldData = null,
     newData = null,
+    branchId = null,
     created_at = new Date().toISOString(),
 }) =>({
     userId,
@@ -17,5 +18,6 @@ export const auditLog = ({
     recordId,
     oldData,
     newData,
+    branchId,
     created_at
 })

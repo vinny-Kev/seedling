@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { recordIntegrationDiagnostic } from '../integrations/services/integrationDiagnostics.js';
+import { logger, startRequestLifecycle } from '../util/breadcrumb.js';
+import { requestAnomalyTracker } from './security/requestAnomaly.js';
 
+// First middleware: one request ID (header, logs, error bodies), request_start/request_finish logs,
+// and anomaly classification of the finished request.
 export const requestContext = (req, res, next) => {
     req.requestId = randomUUID();
     res.setHeader('X-Request-Id', req.requestId);
-    return next();
+    return startRequestLifecycle(req, res, next, { onFinish: requestAnomalyTracker.observe });
 };
 
 export const notFoundHandler = (req, res) => {
@@ -37,10 +41,7 @@ export const errorHandler = async (error, req, res, _next) => {
     }
 
     // Do not log the error message, request body, SQL, headers, or environment values.
-    console.error(JSON.stringify({
-        level: 'error',
-        event: 'request_error',
-        requestId: req.requestId,
+    logger.error('request_error', {
         status,
         code,
         errorName: error.name,
@@ -48,7 +49,7 @@ export const errorHandler = async (error, req, res, _next) => {
         ...(error.table && { databaseTable: error.table }),
         ...(error.column && { databaseColumn: error.column }),
         ...(error.constraint && { databaseConstraint: error.constraint }),
-    }));
+    });
 
     if (res.headersSent) return res.end();
     return res.status(status).json({

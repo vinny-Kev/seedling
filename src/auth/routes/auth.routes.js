@@ -30,7 +30,6 @@ router.post('/login/',
     validateLoginData,
     log('LOGIN', 'LOGIN DATA VALIDATED'),
     loginUser,
-    log('LOGIN', 'USER LOG IN SUCCESS')
 )
 
 // Second step of a sign-in that needs an emailed code (unrecognised device).
@@ -39,7 +38,6 @@ router.post('/login/verify', codeSubmitLimiter, verifyLoginStepUp);
 router.post('/logout',
     log('LOGOUT', 'LOGOUT ROUTE START'),
     logoutUser,
-    log('LOGOUT', 'LOGOUT ROUTE SUCCESS')
 )
 
 router.post('/password/forgot', codeRequestLimiter, forgotPassword);

@@ -21,7 +21,11 @@ const challenges = await import('./challengeService.js');
 const { hashRequest, readIdempotencyKey } = await import('./idempotency.js');
 
 test('tenant roles map to a fixed, ordered permission set', () => {
-    assert.equal(tenantRoleHasPermission('member', 'INVENTORY_READ'), true);
+    // R-002 (deliberate expectation change): a plain member holds no inventory permission through membership.
+    assert.equal(tenantRoleHasPermission('member', 'INVENTORY_READ'), false);
+    assert.equal(tenantRoleHasPermission('member', 'BRANCH_READ'), true);
+    assert.equal(tenantRoleHasPermission('admin', 'INVENTORY_READ'), true);
+    assert.equal(tenantRoleHasPermission('owner', 'INVENTORY_READ'), true);
     for (const permission of ['INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ']) {
         assert.equal(tenantRoleHasPermission('member', permission), false, `member must not have ${permission}`);
         assert.equal(tenantRoleHasPermission('admin', permission), true);
@@ -35,10 +39,10 @@ test('tenant roles map to a fixed, ordered permission set', () => {
 });
 
 test('full name, email and password validators', () => {
-    for (const ok of ['Ada Lovelace', 'José de la Cruz', "Mary-Jane O'Neil", 'Li Wei', '张伟']) {
+    for (const ok of ['Ada Lovelace', 'José de la Cruz', "Mary-Jane O'Neil", 'Li Wei', '张伟', 'R2 D2', 'Ada2']) {
         assert.equal(helpers.isValidFullName(helpers.normalizeFullName(`  ${ok}  `)), true, ok);
     }
-    for (const bad of ['', 'A', 'x'.repeat(101), '12345', 'Ada <b>', 'Ada;DROP', '- Ada']) {
+    for (const bad of ['', 'A', 'x'.repeat(101), '12345', '2Ada', 'Ada <b>', 'Ada;DROP', '- Ada']) {
         assert.equal(helpers.isValidFullName(helpers.normalizeFullName(bad)), false, bad);
     }
     assert.equal(helpers.normalizeFullName('  Ada    Lovelace '), 'Ada Lovelace');
@@ -147,4 +151,26 @@ test('configuration fails fast with actionable messages', () => {
     assert.match(run({ MAIL_TRANSPORT: 'capture', APP_BASE_URL: 'https://evil.example' }), /APP_BASE_URL must be one of the APP_ORIGINS/);
     assert.match(run({ MAIL_TRANSPORT: 'capture', LOGIN_STEP_UP: 'sometimes' }), /LOGIN_STEP_UP/);
     assert.match(run({ MAIL_TRANSPORT: 'capture', OTP_PEPPER: 'short' }), /OTP_PEPPER/);
+});
+
+test('auditBestEffort confines a failed audit insert to a savepoint so the caller can still commit', async () => {
+    const statements = [];
+    const failingClient = {
+        query: async (sql) => {
+            statements.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
+            if (sql.includes('INSERT INTO audit_logs')) throw new Error('audit table unavailable');
+            return { rows: [], rowCount: 0 };
+        },
+    };
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+        await helpers.auditBestEffort(failingClient, { userId: 1, action: 'EMAIL_VERIFY_FAILED' }, 'req-1');
+    } finally { console.error = originalError; }
+    assert.deepEqual(statements, ['SAVEPOINT audit_best_effort', 'INSERT INTO audit_logs', 'ROLLBACK TO SAVEPOINT']);
+
+    statements.length = 0;
+    const workingClient = { query: async (sql) => { statements.push(sql.trim().split(/\s+/).slice(0, 3).join(' ')); return { rows: [], rowCount: 1 }; } };
+    await helpers.auditBestEffort(workingClient, { userId: 1, action: 'EMAIL_VERIFY_FAILED' }, 'req-1');
+    assert.deepEqual(statements, ['SAVEPOINT audit_best_effort', 'INSERT INTO audit_logs', 'RELEASE SAVEPOINT audit_best_effort']);
 });

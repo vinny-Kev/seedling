@@ -4,7 +4,7 @@
 
 - **Account permissions** come from `users.role_id → role_permissions → permissions`. `requirePermission` checks them live on each request. They decide *what* a user may do: `TENANTS_CREATE`, `INTEGRATIONS_READ`/`INTEGRATIONS_MANAGE`, `INVENTORY_*`, `AUDIT_READ`, and so on. `PLATFORM_*` permissions (currently `PLATFORM_AUDIT_READ`) are for platform operators and unlock cross-tenant views; no migration grants them to any role.
 - **Tenant roles** come from `tenant_members.membership_role` (`owner`, `admin`, `member`). They decide *whose* data a user may touch and who manages membership. A tenant role never grants an account permission.
-- A tenant ID in a URL is only a selector. `requireTenantMember` (`middleware/tenantAccessMiddleware.js`) resolves it against the caller's membership. Non-members and deleted tenants get `404`; a missing tenant role gets `403`.
+- A tenant ID in a URL is only a selector. `requireTenantMember` (`src/middleware/tenant/requireTenantMember.js`) resolves it against the caller's membership. Non-members and deleted tenants get `404`; a missing tenant role gets `403`.
 
 ## Tenant creation policy
 

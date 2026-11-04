@@ -107,3 +107,13 @@ test('logout without a session is a no-op that writes no audit row', async () =>
     assert.equal((await post('/logout', {})).status, 204);
     assert.equal(audits().length, 0);
 });
+
+test('an unknown email pays for a full bcrypt comparison, so response time does not reveal which accounts exist', async () => {
+    const { validateLoginData } = await import('../middleware/auth/authMiddleware.js');
+    const respond = { status() { return this; }, json() { return this; } };
+    const attempt = () => validateLoginData({ body: { email: 'unknown@example.test', password: 'Passw0rd!x' } }, respond, () => {});
+    await attempt(); // the dummy hash is computed once, on first use
+    const started = performance.now();
+    await attempt();
+    assert.ok(performance.now() - started >= 50, 'a cost-12 comparison takes well over 50 ms; skipping it takes under 1 ms');
+});

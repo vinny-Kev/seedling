@@ -1,5 +1,7 @@
+import { compareToPattern } from '../../util/validations.js';
+
 const parseInteger = (value) => {
-    if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    if (typeof value !== 'string' || !compareToPattern(value, 'digits')) {
         return null;
     }
 
@@ -54,3 +56,13 @@ export const paginationMiddleware = (req, res, next) => {
     req.pagination = { page, limit, offset };
     return next();
 };
+
+// The `pagination` block every paginated list returns. `page` is present only for page-based requests.
+export const paginationResult = ({ page, limit, offset }, total, returned) => ({
+    ...(page !== undefined && { page }),
+    limit,
+    offset,
+    total,
+    totalPages: Math.ceil(total / limit),
+    hasMore: offset + returned < total,
+});

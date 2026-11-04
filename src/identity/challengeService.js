@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { config } from '../config.js';
+import { compareToPattern } from '../util/validations.js';
 
 // One-time codes (6 digit OTPs) and tokens (32 random bytes) for verification, step-up, password
 // reset, email change and sensitive actions. See db/migrations/014_auth_challenges.sql.
 //
-// Policy (documented in docs/identity/security-model.md):
+// Policy (documented in bean-docs/docs/identity/security-model.md):
 //   * OTP: 6 digits, 10 minutes, 5 attempts. Token: 256 bits, password reset 60 min.
 //   * Only an HMAC (server pepper) is stored. HMAC input includes the purpose, so a code issued for one
 //     purpose can never satisfy another, and OTPs also include the challenge id.
@@ -85,7 +86,7 @@ export const verifyOtp = async (client, { userId, purpose, code, publicId = null
         [userId, purpose, publicId],
     );
     const challenge = found.rows[0];
-    const supplied = typeof code === 'string' && /^\d{6}$/.test(code) ? code : '000000';
+    const supplied = typeof code === 'string' && compareToPattern(code, 'otp_code') ? code : '000000';
     if (!challenge) {
         otpHash(purpose, randomUUID(), supplied); // keep timing similar
         return { ok: false, reason: 'INVALID' };

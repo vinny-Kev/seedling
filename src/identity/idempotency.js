@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { compareToPattern } from '../util/validations.js';
 
 // Idempotency-Key support (see db/migrations/016_idempotency_keys.sql). The first request stores its
 // response in the same transaction as its effects; a retry with the same key replays that response
@@ -6,7 +7,7 @@ import { createHash } from 'node:crypto';
 
 export const readIdempotencyKey = (req) => {
     const value = req.get('idempotency-key');
-    return typeof value === 'string' && /^[A-Za-z0-9_.:-]{8,100}$/.test(value) ? value : null;
+    return typeof value === 'string' && compareToPattern(value, 'idempotency_key') ? value : null;
 };
 
 export const hashRequest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

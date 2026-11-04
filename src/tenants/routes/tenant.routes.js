@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { sessionAuthMiddleware } from '../../middleware/auth/sessionAuthMiddleware.js';
 import { requirePermission } from '../../middleware/auth/permissionMiddleware.js';
 import { paginationMiddleware } from '../../middleware/fetch/paginationMiddleware.js';
-import { requireTenantMember } from '../middleware/tenantAccessMiddleware.js';
+import { requireTenantMember } from '../../middleware/tenant/requireTenantMember.js';
 import { createTenant, listMyTenants } from '../services/tenantService.js';
 import { createInvitation, listInvitations, resendInvitation, revokeInvitation } from '../../invitations/services/invitationService.js';
 import { confirmOwnershipTransfer, requestOwnershipTransfer } from '../services/ownershipService.js';
