@@ -3,7 +3,7 @@ import { auditLog } from '../../audit_logs/auditLog.js';
 import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
 import { breadcrumb, logger } from '../../util/breadcrumb.js';
 import { paginationResult } from '../../middleware/fetch/paginationMiddleware.js';
-import { BranchError, branchScope, branchingEnabled, guardBranch, loadWritableBranch } from '../../branches/branchAccess.js';
+import { BranchError, branchScope, branchingEnabled, guardBranch, loadWritableBranch } from '../../branches/services/branchAccess.js';
 import { buildTenantQueryContext } from '../../utils/index.js';
 import { parsePositiveId } from '../../util/validations.js';
 

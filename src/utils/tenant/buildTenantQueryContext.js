@@ -1,4 +1,4 @@
-import { BranchError, branchScope, loadAccessibleBranch } from '../../branches/branchAccess.js';
+import { BranchError, branchScope, loadAccessibleBranch } from '../../branches/services/branchAccess.js';
 import { resolvePagination } from '../pagination/paginationDefaults.js';
 
 // Internal service helper: resolves what a tenant-scoped read may touch, from explicit values only.
