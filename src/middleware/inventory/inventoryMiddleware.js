@@ -79,7 +79,17 @@ export const updateInventoryMiddleware = (req, res, next) => {
         return res.status(400).json({ error: { code: 'INVALID_BRANCH_ID', message: 'branchId must be a positive integer.' } });
     }
 
+    // Optional optimistic-concurrency token: the item's `updatedAt` as the client last read it. When present, the
+    // update is refused (409) if the item has changed since.
+    let updatedAt;
+    if (body.updatedAt !== undefined) {
+        if (typeof body.updatedAt !== 'string' || !compareToPattern(body.updatedAt, 'iso_timestamp') || !Number.isFinite(Date.parse(body.updatedAt))) {
+            return res.status(400).json({ error: { code: 'INVALID_UPDATED_AT', message: 'updatedAt must be the ISO 8601 timestamp the item was last read with.' } });
+        }
+        updatedAt = new Date(body.updatedAt).toISOString();
+    }
+
     req.params.id = id;
-    req.body = { name, sku, quantity, unit, ...(branchId !== undefined && { branchId }) };
+    req.body = { name, sku, quantity, unit, ...(branchId !== undefined && { branchId }), ...(updatedAt !== undefined && { updatedAt }) };
     return next();
 };

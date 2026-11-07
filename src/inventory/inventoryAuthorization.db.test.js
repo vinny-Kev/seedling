@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe } from 'node:test';
 import { pool } from '../db/pool.js';
 import { integrationTest as test, reportBlockedIntegrationCheck } from '../integrations/tests/integrationTestReporter.js';
-import { one, resetSchema, seedFixtures, testDatabaseSkipReason } from '../integrations/tests/support/testDatabase.js';
+import { processIntegrationEventBatch } from '../integrations/services/integrationEventWorker.js';
+import { one, resetSchema, saleEvent, SECRETS, seedFixtures, testDatabaseSkipReason } from '../integrations/tests/support/testDatabase.js';
 import { startTestServer } from '../integrations/tests/support/testServer.js';
 
 if (testDatabaseSkipReason) reportBlockedIntegrationCheck('PostgreSQL inventory authorization tests', 'a *_test database is configured', `skipped: ${testDatabaseSkipReason}`);
@@ -185,6 +186,88 @@ describe('inventory authorization and pagination against PostgreSQL', { skip: te
             const branchOnly = await call('GET', `/inventory/tenants/1/branches/${a}/items`, OWNER);
             assert.deepEqual([branchOnly.body.data.length, branchOnly.body.pagination.total, branchOnly.body.pagination.hasMore], [20, 22, true]);
             assert.equal((await call('GET', `/inventory/tenants/1/items?branchId=${a}`, DEV_MEMBER)).status, 404, 'a branch outside the reach stays hidden');
+        });
+    });
+    describe('optimistic concurrency: a stale edit never overwrites a sale', () => {
+        const row = () => one(`SELECT quantity, updated_at FROM inventory WHERE id=1`);
+        const loaded = async () => (await items(OWNER)).body.data.find((item) => item.id === 1 || item.id === '1');
+        const auditCount = async () => Number((await one(`SELECT COUNT(*) FROM audit_logs WHERE action='UPDATE INVENTORY'`)).count);
+
+        test('REGRESSION: an edit loaded before a processed sale returns 409 and leaves the sale-adjusted stock alone', async () => {
+            const before = await loaded();
+            assert.equal(before.quantity, 10);
+            assert.equal((await server.sendEvent(1, 'acme-store-key', SECRETS.acme, saleEvent())).status, 202);
+            await processIntegrationEventBatch();
+            assert.equal((await row()).quantity, 8, 'the sale deducted two units');
+
+            const stale = await update(OWNER, 1, { name: 'Renamed bag', quantity: before.quantity, updatedAt: before.updatedAt });
+            assert.equal(stale.status, 409);
+            assert.equal(code(stale), 'INVENTORY_STALE');
+            assert.equal((await row()).quantity, 8, 'the sale is not undone');
+            assert.equal((await one(`SELECT name FROM inventory WHERE id=1`)).name, 'Bean bag', 'nothing from the stale edit was written');
+            assert.equal(await auditCount(), 0, 'a refused edit writes no UPDATE INVENTORY audit entry');
+        });
+
+        test('an edit made with the current version succeeds, is audited with the old values, and consumes the token', async () => {
+            const before = await loaded();
+            const ok = await update(OWNER, 1, { name: 'Renamed bag', quantity: 12, updatedAt: before.updatedAt });
+            assert.equal(ok.status, 200);
+            assert.equal(ok.body.data.quantity, 12);
+            assert.notEqual(ok.body.data.updatedAt, before.updatedAt, 'the response carries the new version');
+            const audit = await one(`SELECT old_data, new_data FROM audit_logs WHERE action='UPDATE INVENTORY'`);
+            assert.equal(audit.old_data.quantity, 10);
+            assert.equal(audit.new_data.quantity, 12);
+            assert.equal('version_matches' in audit.old_data, false, 'the version check column never leaks into the audit entry');
+
+            assert.equal((await update(OWNER, 1, { quantity: 1, updatedAt: before.updatedAt })).status, 409, 'the old token is spent');
+            assert.equal((await update(OWNER, 1, { quantity: 13, updatedAt: ok.body.data.updatedAt })).status, 200, 'the new token works');
+        });
+
+        test('updatedAt stays optional, and a malformed one is a 400', async () => {
+            assert.equal((await update(OWNER, 1, { quantity: 11 })).status, 200, 'clients that do not send it keep working');
+            for (const bad of ['yesterday', 12345, '', '2026-13-45T00:00:00Z', null, {}]) {
+                const response = await update(OWNER, 1, { updatedAt: bad });
+                assert.equal(response.status, 400, JSON.stringify(bad));
+                assert.equal(code(response), 'INVALID_UPDATED_AT');
+            }
+            assert.equal((await row()).quantity, 11);
+        });
+
+        test('two simultaneous edits from the same version: exactly one wins', async () => {
+            const before = await loaded();
+            const results = await Promise.all([
+                update(OWNER, 1, { name: 'Racer one', quantity: 21, updatedAt: before.updatedAt }),
+                update(STAFF_ADMIN, 1, { name: 'Racer two', quantity: 22, updatedAt: before.updatedAt }),
+            ]);
+            assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+            const winner = results.find((r) => r.status === 200).body.data.quantity;
+            assert.equal((await row()).quantity, winner);
+            assert.equal(await auditCount(), 1);
+        });
+
+        test('a sale landing while the edit waits on the row lock makes the edit stale (check and write are atomic)', async () => {
+            const before = await loaded();
+            const holder = await pool.connect();
+            try {
+                await holder.query('BEGIN');
+                await holder.query('SELECT 1 FROM inventory WHERE id=1 FOR UPDATE');
+                const pending = update(OWNER, 1, { quantity: before.quantity, updatedAt: before.updatedAt });
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                await holder.query('UPDATE inventory SET quantity = quantity - 3, updated_at = NOW() WHERE id=1');
+                await holder.query('COMMIT');
+                assert.equal((await pending).status, 409);
+            } finally { holder.release(); }
+            assert.equal((await row()).quantity, 7);
+        });
+
+        test('tenant isolation: another tenant and outsiders get 404, never a version conflict', async () => {
+            const stale = (await loaded()).updatedAt;
+            await pool.query(`UPDATE inventory SET quantity = 9, updated_at = NOW() WHERE id=1`);
+            assert.equal((await update(GLOBEX_OWNER, 1, { updatedAt: stale })).status, 404, 'tenant 2 owner on tenant 1 path');
+            const crossTenant = await call('PUT', '/inventory/tenants/2/items/1', GLOBEX_OWNER, { name: 'Bean bag', sku: 'BEAN-42', quantity: 1, unit: 'unit', updatedAt: stale });
+            assert.equal(crossTenant.status, 404, 'tenant 1 item through tenant 2 path');
+            assert.equal((await update(DEV_OUTSIDER, 1, { updatedAt: stale })).status, 404, 'a non-member');
+            assert.equal((await row()).quantity, 9);
         });
     });
 });

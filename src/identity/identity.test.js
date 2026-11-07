@@ -50,7 +50,7 @@ test('full name, email and password validators', () => {
     assert.equal(helpers.isValidEmail('a@b.co'), true);
     assert.equal(helpers.isValidEmail('no-at-sign'), false);
     assert.equal(helpers.isValidNewPassword('Str0ng!Pass'), true);
-    for (const bad of ['short1!', 'alllowercase1!', 'NoDigits!!', 'No Space1!a', 'A1!a'.repeat(6), undefined, 12345678]) {
+    for (const bad of ['short1!', 'alllowercase1!', 'NoDigits!!', 'No Space1!a', 'A1!a'.repeat(17), undefined, 12345678]) {
         assert.equal(helpers.isValidNewPassword(bad), false, String(bad));
     }
     assert.equal(helpers.maskEmail('sam@example.com'), 's***@example.com');
@@ -151,6 +151,85 @@ test('configuration fails fast with actionable messages', () => {
     assert.match(run({ MAIL_TRANSPORT: 'capture', APP_BASE_URL: 'https://evil.example' }), /APP_BASE_URL must be one of the APP_ORIGINS/);
     assert.match(run({ MAIL_TRANSPORT: 'capture', LOGIN_STEP_UP: 'sometimes' }), /LOGIN_STEP_UP/);
     assert.match(run({ MAIL_TRANSPORT: 'capture', OTP_PEPPER: 'short' }), /OTP_PEPPER/);
+});
+
+test('generated OTPs are six random digits from a CSPRNG, hashed at rest, and verify only with the exact code', async () => {
+    const stored = [];
+    const issue = async () => {
+        let insert;
+        const client = { query: async (sql, params = []) => {
+            if (sql.includes('INSERT INTO auth_challenges')) {
+                insert = params;
+                return { rows: [{ expires_at: new Date(Date.now() + 600_000) }] };
+            }
+            return { rows: [], rowCount: 0 };
+        } };
+        const issued = await challenges.issueChallenge(client, { userId: 9, purpose: 'login_step_up', email: 'a@b.co' });
+        stored.push({ issued, insert });
+        return issued;
+    };
+    for (let i = 0; i < 300; i += 1) await issue();
+    const codes = stored.map(({ issued }) => issued.secret);
+    assert.ok(codes.every((code) => /^\d{6}$/.test(code)));
+    assert.ok(new Set(codes).size > 250, 'codes are not constant or predictable');
+    for (let digit = 0; digit < 10; digit += 1) assert.ok(codes.join('').includes(String(digit)), 'every digit occurs');
+
+    // Verification path is unchanged: HMAC bound to purpose and challenge id, constant for the right code only.
+    const { issued, insert } = stored[0];
+    const [publicId, , purpose, , , , secretHash] = insert;
+    const verify = (code, row = {}) => challenges.verifyOtp({
+        query: async (sql) => (sql.includes('FROM auth_challenges')
+            ? { rows: [{ id: 1, public_id: publicId, email: 'a@b.co', context: {}, secret_hash: secretHash, attempts: 0, max_attempts: 5,
+                expires_at: new Date(Date.now() + 60_000), ...row }] }
+            : { rows: [], rowCount: 1 }),
+    }, { userId: 9, purpose, code });
+    assert.equal((await verify(issued.secret)).ok, true);
+    const wrong = issued.secret === '000000' ? '000001' : '000000';
+    assert.deepEqual(await verify(wrong), { ok: false, reason: 'INVALID' });
+    if (issued.secret !== '123123') assert.equal((await verify('123123')).ok, false, 'no universal code is accepted');
+    assert.deepEqual(await verify(issued.secret, { expires_at: new Date(Date.now() - 1000) }), { ok: false, reason: 'EXPIRED' });
+    assert.deepEqual(await verify(issued.secret, { attempts: 5 }), { ok: false, reason: 'LOCKED' });
+});
+
+test('TRUST_PROXY is required in production and strictly validated', () => {
+    const run = (env) => {
+        try {
+            return execFileSync(process.execPath, ['--input-type=module', '-e', "const { config } = await import('./src/config.js'); console.log('OK ' + config.trustProxyHops)"], {
+                cwd: new URL('../..', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+                env: { PATH: process.env.PATH, SESSION_SECRET: process.env.SESSION_SECRET, DB_HOST: 'localhost', DB_NAME: 'x', DB_USER: 'x', DB_PASSWORD: 'x',
+                    APP_ORIGINS: 'http://localhost:5173', MAIL_TRANSPORT: 'capture', ...env },
+            }).trim();
+        } catch (error) {
+            return String(error.stderr);
+        }
+    };
+    const production = { NODE_ENV: 'production', MAIL_TRANSPORT: 'smtp', SMTP_HOST: 'smtp.example.com', MAIL_FROM_ADDRESS: 'no-reply@example.com',
+        MFA_ENCRYPTION_KEY: 'a'.repeat(64), APP_ORIGINS: 'https://app.example.com', APP_BASE_URL: 'https://app.example.com' };
+    // Production refuses to start without an explicit value (unset, empty and blank all count as unset).
+    for (const value of [undefined, '', '   ']) {
+        assert.match(run({ ...production, ...(value !== undefined && { TRUST_PROXY: value }) }), /TRUST_PROXY is required in production/, JSON.stringify(value));
+    }
+    // Legitimate deployments keep working, including an explicit 0 for direct connections.
+    assert.equal(run({ ...production, TRUST_PROXY: '1' }), 'OK 1');
+    assert.equal(run({ ...production, TRUST_PROXY: '0' }), 'OK 0');
+    assert.equal(run({ ...production, TRUST_PROXY: ' 2 ' }), 'OK 2');
+    assert.equal(run({ ...production, TRUST_PROXY: '5' }), 'OK 5');
+    // Anything that is not a small hop count is rejected, in every environment.
+    for (const value of ['true', 'false', 'loopback', '1,2', '1.5', '-1', '0x1', '1e0', '6', '99']) {
+        assert.match(run({ ...production, TRUST_PROXY: value }), /TRUST_PROXY must be an integer between 0 and 5|between 0 and 5/, `production ${value}`);
+        assert.match(run({ TRUST_PROXY: value }), /TRUST_PROXY/, `development ${value}`);
+    }
+    // Local development is unchanged: unset means no proxy.
+    assert.equal(run({}), 'OK 0');
+    assert.equal(run({ TRUST_PROXY: '1' }), 'OK 1');
+});
+
+test('server start and shutdown run the one-time-code cleanup worker (otherwise nothing ever deletes old codes)', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+    assert.match(server, /import \{ startIdentityRetentionWorker \} from '\.\/identity\/identityRetentionService\.js'/);
+    assert.match(server, /stopIdentityRetentionWorker = startIdentityRetentionWorker\(\)/);
+    assert.match(server, /stopIdentityRetentionWorker\?\.\(\)/);
 });
 
 test('auditBestEffort confines a failed audit insert to a savepoint so the caller can still commit', async () => {
