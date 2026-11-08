@@ -1,9 +1,14 @@
+import { randomBytes } from 'node:crypto';
 import { compareToPattern, inRangeOfLength, isPlainObject } from '../../util/validations.js';
 import { isValidEmail, isValidFullName, isValidNewPassword, normalizeEmail, normalizeFullName, passwordMessage } from '../../identity/identityHelpers.js';
 import { pool } from '../../db/pool.js';
 import bcrypt from 'bcrypt';
 import { auditLog } from '../../audit_logs/auditLog.js';
 import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
+import { logger } from '../../util/breadcrumb.js';
+
+// Same cost as stored password hashes; matches no password anyone holds.
+const dummyPasswordHash = bcrypt.hash(randomBytes(32).toString('base64url'), 12);
 
 export const validateSignupData = (req, res, next) => {
     const body = req.body;
@@ -52,7 +57,9 @@ export const validateLoginData = async (req, res, next) => {
             [email],
         );
         const user = result.rows[0];
-        const valid = user ? await bcrypt.compare(password, user.password_hash) : false;
+        // Always pay for one bcrypt comparison so response time does not reveal which emails have accounts.
+        const matches = await bcrypt.compare(password, user ? user.password_hash : await dummyPasswordHash);
+        const valid = Boolean(user) && matches;
 
         if (!valid) {
             // Only failures against a real account are recorded, so anonymous guessing cannot
@@ -66,7 +73,7 @@ export const validateLoginData = async (req, res, next) => {
                     recordId: user.id,
                     newData: { reason: 'invalid_credentials' },
                 })).catch(() => {
-                    console.error(JSON.stringify({ event: 'login_failure_audit_failed', requestId: req.requestId }));
+                    logger.error('audit_write_failed', { action: 'LOGIN_FAILURE' });
                 });
             }
             return res.status(401).json({ message: 'Invalid email or password.' });

@@ -1,8 +1,8 @@
 import bcrypt from 'bcrypt';
 import { pool } from '../../db/pool.js';
-import { checkIssueAllowed, consumeToken, hashIp, issueChallenge, policy, verifyOtp } from '../../identity/challengeService.js';
+import { checkIssueAllowed, consumeToken, decoyIssueChallenge, hashIp, issueChallenge, policy, verifyOtp } from '../../identity/challengeService.js';
 import {
-    audit, clientIp, codeLength, ensureDefaultRole, isValidEmail, isValidNewPassword, normalizeEmail, passwordMessage, resendSeconds, revokeUserSessions, sendCooldown, sendError, sendOtpError,
+    audit, auditDecoy, clientIp, codeLength, ensureDefaultRole, isValidEmail, isValidNewPassword, normalizeEmail, passwordMessage, resendSeconds, revokeUserSessions, sendCooldown, sendError, sendOtpError,
 } from '../../identity/identityHelpers.js';
 import { sendMail } from '../../mail/mailer.js';
 import { appLink, templates } from '../../mail/templates.js';
@@ -21,13 +21,20 @@ export const forgotPassword = async (req, res, next) => {
                 'SELECT id FROM users WHERE lower(email) = $1 AND is_disabled = false AND deleted_at IS NULL FOR UPDATE', [email],
             )).rows[0];
             let token = null;
-            if (user && (await checkIssueAllowed(client, user.id, 'password_reset')).allowed) {
+            // Real account, throttled account and unknown address all run the same statements in the same order, so
+            // response time does not reveal which addresses have accounts (see decoyIssueChallenge).
+            const allowed = await checkIssueAllowed(client, user?.id ?? 0, 'password_reset');
+            if (user && allowed.allowed) {
                 token = (await issueChallenge(client, { userId: user.id, purpose: 'password_reset', kind: 'token', email, ipHash: hashIp(clientIp(req)) })).secret;
                 await audit(client, { userId: user.id, action: 'PASSWORD_RESET_REQUESTED', tableName: 'users', recordId: user.id });
+            } else {
+                await decoyIssueChallenge(client, { purpose: 'password_reset', kind: 'token' });
+                await auditDecoy(client);
             }
             await client.query('COMMIT');
             if (token) {
-                await sendMail({ to: email, template: 'passwordReset', ...templates.passwordReset({ url: appLink('/reset-password', `token=${token}`), minutes: policy.tokenMinutes.password_reset }) }, { requestId: req.requestId });
+                // Not awaited: a message goes out only for real accounts, so waiting for SMTP would reveal them by response time.
+                void sendMail({ to: email, template: 'passwordReset', ...templates.passwordReset({ url: appLink('/reset-password', `token=${token}`), minutes: policy.tokenMinutes.password_reset }) }, { requestId: req.requestId });
             }
         }
         return res.status(202).json({ status: 'reset_requested', retryAfterSeconds: resendSeconds, message: 'If that address has an account, a reset link has been sent.' });

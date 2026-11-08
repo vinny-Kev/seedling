@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { config } from '../config.js';
+import { compareToPattern } from '../util/validations.js';
 
 // One-time codes (6 digit OTPs) and tokens (32 random bytes) for verification, step-up, password
 // reset, email change and sensitive actions. See db/migrations/014_auth_challenges.sql.
 //
-// Policy (documented in docs/identity/security-model.md):
+// Policy (documented in bean-docs/docs/identity/security-model.md):
 //   * OTP: 6 digits, 10 minutes, 5 attempts. Token: 256 bits, password reset 60 min.
 //   * Only an HMAC (server pepper) is stored. HMAC input includes the purpose, so a code issued for one
 //     purpose can never satisfy another, and OTPs also include the challenge id.
@@ -70,6 +71,27 @@ export const issueChallenge = async (client, { userId, purpose, kind = 'otp', em
     return { secret, publicId, expiresAt: result.rows[0].expires_at, minutes };
 };
 
+// Runs the same statements as issueChallenge (supersede, then insert) without changing anything: no user has id 0, and the
+// insert selects no rows. Used when no challenge may be issued (unknown address, or the address is throttled) so those
+// requests cost the database the same round trips as one that issues a code, and response time does not reveal which
+// addresses have accounts. Keep the SQL in step with issueChallenge; a test compares the statement sequences.
+export const decoyIssueChallenge = async (client, { purpose, kind = 'otp' }) => {
+    const publicId = randomUUID();
+    const secret = kind === 'otp' ? newOtp() : newToken();
+    const secretHash = kind === 'otp' ? otpHash(purpose, publicId, secret) : hashToken(purpose, secret);
+    await client.query(
+        `UPDATE auth_challenges SET superseded_at = now()
+         WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL AND superseded_at IS NULL`,
+        [0, purpose],
+    );
+    await client.query(
+        `INSERT INTO auth_challenges (public_id, user_id, purpose, kind, email, context, secret_hash, max_attempts, expires_at, request_ip_hash)
+         SELECT $1::uuid,$2::bigint,$3::varchar,$4::varchar,$5::varchar,$6::jsonb,$7::char(64),$8::int, now() + ($9 || ' minutes')::interval, $10::char(64)
+         WHERE false`,
+        [publicId, 0, purpose, kind, null, '{}', secretHash, policy.maxAttempts, '0', null],
+    );
+};
+
 // Verifies an OTP for a user+purpose (optionally a specific challenge by public id, and optionally
 // required to match an address). Counts a failed attempt in the database. Returns
 // { ok:true, challenge } or { ok:false, reason: 'INVALID' | 'EXPIRED' | 'LOCKED' }.
@@ -85,15 +107,17 @@ export const verifyOtp = async (client, { userId, purpose, code, publicId = null
         [userId, purpose, publicId],
     );
     const challenge = found.rows[0];
-    const supplied = typeof code === 'string' && /^\d{6}$/.test(code) ? code : '000000';
+    // A malformed code is never compared as if it were a real one: it is a counted failed attempt.
+    const wellFormed = typeof code === 'string' && compareToPattern(code, 'otp_code');
+    const supplied = wellFormed ? code : '';
     if (!challenge) {
         otpHash(purpose, randomUUID(), supplied); // keep timing similar
         return { ok: false, reason: 'INVALID' };
     }
     if (challenge.attempts >= challenge.max_attempts) return { ok: false, reason: 'LOCKED' };
     if (new Date(challenge.expires_at) <= new Date()) return { ok: false, reason: 'EXPIRED' };
-    const matches = safeEqual(challenge.secret_hash, otpHash(purpose, challenge.public_id, supplied))
-        && supplied === code && (email === null || challenge.email === email);
+    const matches = wellFormed && safeEqual(challenge.secret_hash, otpHash(purpose, challenge.public_id, supplied))
+        && (email === null || challenge.email === email);
     if (!matches) {
         await client.query('UPDATE auth_challenges SET attempts = attempts + 1 WHERE id = $1', [challenge.id]);
         return { ok: false, reason: challenge.attempts + 1 >= challenge.max_attempts ? 'LOCKED' : 'INVALID' };
@@ -118,7 +142,13 @@ export const consumeToken = async (client, { purpose, token }) => {
     return { ok: true, challenge };
 };
 
-// Housekeeping: finished challenges older than a week.
-export const purgeOldChallenges = (client) => client.query(
-    `DELETE FROM auth_challenges WHERE created_at < now() - interval '7 days'`,
-);
+// Housekeeping: deletes up to `batchSize` challenges that expired more than a week ago and returns how many went.
+// Every challenge expires within an hour of creation, so anything this old is finished (used, superseded or lapsed).
+// Filters on expires_at to use idx_auth_challenges_expires. The caller repeats until a batch comes back short.
+export const purgeOldChallenges = async (client, { batchSize = 1000 } = {}) => (await client.query(
+    `WITH old AS (
+        SELECT id FROM auth_challenges WHERE expires_at < now() - interval '7 days'
+        ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
+     ) DELETE FROM auth_challenges c USING old WHERE c.id = old.id`,
+    [batchSize],
+)).rowCount;

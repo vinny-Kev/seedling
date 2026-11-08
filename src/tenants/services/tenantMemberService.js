@@ -2,7 +2,9 @@ import { pool } from '../../db/pool.js';
 import { auditLog } from '../../audit_logs/auditLog.js';
 import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
 import { compareToPattern, inRangeOfLength, isPlainObject, parsePositiveId } from '../../util/validations.js';
-import { TENANT_ROLES } from '../middleware/tenantAccessMiddleware.js';
+import { isTenantManager, TENANT_ROLES } from '../tenantPermissions.js';
+import { paginationResult } from '../../middleware/fetch/paginationMiddleware.js';
+import { resolvePagination } from '../../utils/index.js';
 
 // Membership rules
 // - owner: add members with any role, change any other member's role, remove any other member.
@@ -70,7 +72,7 @@ export const getTenant = async (req, res, next) => {
 
 export const listTenantMembers = async (req, res, next) => {
     try {
-        const pagination = req.pagination ?? { limit: 20, offset: 0 };
+        const pagination = resolvePagination(req.pagination);
         const count = await pool.query('SELECT COUNT(*)::int AS total FROM tenant_members WHERE tenant_id=$1', [req.tenant.id]);
         const rows = await pool.query(
             `SELECT ${memberColumns} FROM tenant_members tm JOIN users u ON u.id=tm.user_id
@@ -79,9 +81,7 @@ export const listTenantMembers = async (req, res, next) => {
         );
         const total = count.rows[0].total;
         return res.status(200).json({ message: 'Tenant members retrieved successfully.', data: rows.rows.map(memberView),
-            pagination: { ...(pagination.page !== undefined && { page: pagination.page }), limit: pagination.limit,
-                offset: pagination.offset, total, totalPages: Math.ceil(total / pagination.limit),
-                hasMore: pagination.offset + rows.rowCount < total } });
+            pagination: paginationResult(pagination, total, rows.rowCount) });
     } catch (error) { return next(error); }
 };
 
@@ -111,7 +111,7 @@ export const addTenantMember = (req, res, next) => {
             message: 'Provide exactly one of email or username for an existing account, and an optional role (owner, admin, member).' } });
     }
     return withLockedTenant(req, res, next, async (client, actorRole) => {
-        if (!['owner', 'admin'].includes(actorRole)) return fail(403, 'TENANT_ROLE_REQUIRED', 'Only tenant owners and admins can add members.');
+        if (!isTenantManager(actorRole)) return fail(403, 'TENANT_ROLE_REQUIRED', 'Only tenant owners and admins can add members.');
         if (actorRole !== 'owner' && role !== 'member') return fail(403, 'OWNER_REQUIRED', 'Only tenant owners can grant the owner or admin role.');
         const user = (await client.query(
             `SELECT id FROM users WHERE ${email !== null ? 'LOWER(email)=$1' : 'LOWER(username)=LOWER($1)'}
@@ -164,7 +164,7 @@ export const removeTenantMember = (req, res, next) => {
             'SELECT membership_role FROM tenant_members WHERE tenant_id=$1 AND user_id=$2 FOR UPDATE', [req.tenant.id, userId])).rows[0];
         if (!target) return fail(404, 'MEMBER_NOT_FOUND', 'Member not found.');
         if (!leaving) {
-            if (!['owner', 'admin'].includes(actorRole)) return fail(403, 'TENANT_ROLE_REQUIRED', 'Only tenant owners and admins can remove members.');
+            if (!isTenantManager(actorRole)) return fail(403, 'TENANT_ROLE_REQUIRED', 'Only tenant owners and admins can remove members.');
             if (actorRole === 'admin' && target.membership_role !== 'member') return fail(403, 'OWNER_REQUIRED', 'Only tenant owners can remove owners or admins.');
         }
         if (target.membership_role === 'owner' && await countOwners(client, req.tenant.id) <= 1) {

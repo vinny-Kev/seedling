@@ -1,10 +1,12 @@
 import { pool } from '../db/pool.js';
+import { breadcrumb } from '../util/breadcrumb.js';
+import { paginationResult } from '../middleware/fetch/paginationMiddleware.js';
+import { resolvePagination } from '../utils/pagination/index.js';
 
 export const composeAuditLogs = async (
     auditLog, client = pool
 ) => {
-    try {
-    console.log("[AUDIT LOG SERVICE]: Start Process - Composing audit log entry:");
+    breadcrumb('AUDIT_WRITE', `Recording ${auditLog.action}`);
     await client.query(
         `INSERT INTO audit_logs (
             user_id,
@@ -14,8 +16,9 @@ export const composeAuditLogs = async (
             record_id,
             old_data,
             new_data,
-            created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            created_at,
+            branch_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
             auditLog.userId,
             auditLog.tenantId,
@@ -24,23 +27,38 @@ export const composeAuditLogs = async (
             auditLog.recordId,
             auditLog.oldData,
             auditLog.newData,
-            auditLog.created_at
+            auditLog.created_at,
+            auditLog.branchId ?? null
         ]
         );
 
-        return true;
-    } catch (error) {
-        throw error;
-    }
+    return true;
 }
 
-const listAuditLogs = ({ tenantScoped }) => async (req, res, next) => {
-    try {
-        console.log("[AUDIT LOG SERVICE]: Start Process - Retrieving audit logs.");
+// Several audit entries in one statement (same columns as composeAuditLogs), for set-based operations
+// that would otherwise insert one row per loop iteration.
+export const composeAuditLogsBatch = async (auditLogs, client = pool) => {
+    if (!auditLogs.length) return true;
+    breadcrumb('AUDIT_WRITE', `Recording ${auditLogs.length} audit entries`);
+    const column = (pick) => auditLogs.map(pick);
+    const json = (value) => (value === null || value === undefined ? null : JSON.stringify(value));
+    await client.query(
+        `INSERT INTO audit_logs (user_id, tenant_id, action, table_name, record_id, old_data, new_data, created_at, branch_id)
+         SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::varchar[], $4::varchar[], $5::bigint[], $6::jsonb[], $7::jsonb[], $8::timestamptz[], $9::bigint[])`,
+        [column((entry) => entry.userId), column((entry) => entry.tenantId), column((entry) => entry.action),
+            column((entry) => entry.tableName), column((entry) => entry.recordId), column((entry) => json(entry.oldData)),
+            column((entry) => json(entry.newData)), column((entry) => entry.created_at), column((entry) => entry.branchId ?? null)],
+    );
+    return true;
+};
 
-        const pagination = req.pagination;
-        const hasPagination = Boolean(pagination);
-        const { page, limit, offset } = pagination ?? {};
+const listAuditLogs =({ tenantScoped }) => async (req, res, next) => {
+    try {
+        breadcrumb('SERVICE_START', 'Retrieving audit logs');
+
+        // Always bounded (QA-002): without paging parameters the first page of 20 is returned with its pagination block.
+        const pagination = resolvePagination(req.pagination);
+        const { limit, offset } = pagination;
         const where = tenantScoped ? 'WHERE tenant_id = $1' : '';
         const scope = tenantScoped ? [req.tenant.id] : [];
 
@@ -49,9 +67,9 @@ const listAuditLogs = ({ tenantScoped }) => async (req, res, next) => {
             FROM audit_logs
             ${where}
             ORDER BY created_at DESC, id DESC
-            ${hasPagination ? `LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}` : ''}
+            LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}
         `;
-        const result = await pool.query(query, hasPagination ? [...scope, limit, offset] : scope);
+        const result = await pool.query(query, [...scope, limit, offset]);
 
         const responseObject = result.rows.map(item => ({
             id: item.id,
@@ -66,25 +84,14 @@ const listAuditLogs = ({ tenantScoped }) => async (req, res, next) => {
         }))
         const message = responseObject.length ? 'Audit logs retrieved successfully.' : 'No audit logs found.';
 
-        if (hasPagination) {
-            const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM audit_logs ${where}`, scope);
-            const total = countResult.rows[0].total;
+        const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM audit_logs ${where}`, scope);
+        const total = countResult.rows[0].total;
 
-            return res.status(200).json({
-                message,
-                data: responseObject,
-                pagination: {
-                    ...(page !== undefined && { page }),
-                    limit,
-                    offset,
-                    total,
-                    totalPages: Math.ceil(total / limit),
-                    hasMore: offset + responseObject.length < total,
-                },
-            });
-        }
-
-        return res.status(200).json({ message, data: responseObject });
+        return res.status(200).json({
+            message,
+            data: responseObject,
+            pagination: paginationResult(pagination, total, responseObject.length),
+        });
     } catch (error) {
         return next(error);
     }

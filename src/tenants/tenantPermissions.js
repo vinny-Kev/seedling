@@ -7,13 +7,23 @@
 // So a user who is only a plain member of company B gets exactly the "member" permissions there,
 // regardless of any role they hold elsewhere. Routes still verify membership and, where an action is
 // owner/admin-only, the exact membership role.
-const readOnly = ['INVENTORY_READ'];
-const manage = ['INVENTORY_READ', 'INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ'];
+// A plain member holds no inventory permission through membership (R-002): reading stock needs an owner/admin
+// membership, or an account role that explicitly holds INVENTORY_READ. Members may still list the branches they reach.
+const readOnly = ['BRANCH_READ'];
+const manage = ['INVENTORY_READ', 'INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ',
+    'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ'];
+// Enabling/disabling branching and integration branch policy are owner-only.
+const ownerOnly = ['BRANCH_SETTINGS'];
 
 export const TENANT_ROLE_PERMISSIONS = Object.freeze({
     member: Object.freeze(readOnly),
     admin: Object.freeze(manage),
-    owner: Object.freeze(manage),
+    owner: Object.freeze([...manage, ...ownerOnly]),
 });
 
 export const tenantRoleHasPermission = (role, permission) => TENANT_ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
+
+// Membership roles a tenant member can hold. Used to validate role changes and to check role lists.
+export const TENANT_ROLES = Object.freeze(['owner', 'admin', 'member']);
+
+export const isTenantManager = (role) => role === 'owner' || role === 'admin';

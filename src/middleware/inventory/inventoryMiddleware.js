@@ -3,9 +3,13 @@ import { compareToPattern, inRangeOfLength, isPlainObject, parsePositiveId } fro
 const quantityIsValid = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
 const parseQuantity = (value) => {
     if (typeof value === 'number') return value;
-    if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+    if (typeof value === 'string' && compareToPattern(value, 'digits')) return Number(value);
     return Number.NaN;
 };
+
+// Optional owning branch (required by the service when the tenant uses branches). Returns undefined when absent,
+// null when present but malformed.
+const parseBranchId = (value) => (value === undefined ? undefined : parsePositiveId(String(value)));
 
 export const inventoryMiddleware = (req, res, next) => {
     const body = req.body;
@@ -31,7 +35,12 @@ export const inventoryMiddleware = (req, res, next) => {
         return res.status(400).json({ message: 'Unit must be 1 to 50 characters.' });
     }
 
-    req.body = { name, sku, quantity, unit: unit.trim() };
+    const branchId = parseBranchId(body.branchId);
+    if (branchId === null) {
+        return res.status(400).json({ error: { code: 'INVALID_BRANCH_ID', message: 'branchId must be a positive integer.' } });
+    }
+
+    req.body = { name, sku, quantity, unit: unit.trim(), ...(branchId !== undefined && { branchId }) };
     return next();
 };
 
@@ -65,7 +74,22 @@ export const updateInventoryMiddleware = (req, res, next) => {
 
     // Existence is checked by the service inside the tenant-scoped transaction, so another
     // tenant's item IDs are indistinguishable from missing ones.
+    const branchId = parseBranchId(body.branchId);
+    if (branchId === null) {
+        return res.status(400).json({ error: { code: 'INVALID_BRANCH_ID', message: 'branchId must be a positive integer.' } });
+    }
+
+    // Optional optimistic-concurrency token: the item's `updatedAt` as the client last read it. When present, the
+    // update is refused (409) if the item has changed since.
+    let updatedAt;
+    if (body.updatedAt !== undefined) {
+        if (typeof body.updatedAt !== 'string' || !compareToPattern(body.updatedAt, 'iso_timestamp') || !Number.isFinite(Date.parse(body.updatedAt))) {
+            return res.status(400).json({ error: { code: 'INVALID_UPDATED_AT', message: 'updatedAt must be the ISO 8601 timestamp the item was last read with.' } });
+        }
+        updatedAt = new Date(body.updatedAt).toISOString();
+    }
+
     req.params.id = id;
-    req.body = { name, sku, quantity, unit };
+    req.body = { name, sku, quantity, unit, ...(branchId !== undefined && { branchId }), ...(updatedAt !== undefined && { updatedAt }) };
     return next();
 };

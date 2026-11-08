@@ -9,6 +9,11 @@ import {
 } from '../../identity/identityHelpers.js';
 import { sendMail } from '../../mail/mailer.js';
 import { templates } from '../../mail/templates.js';
+import { compareToPattern } from '../../util/validations.js';
+import { logger } from '../../util/breadcrumb.js';
+import { isEnrolled, sendMfaFailure, verifySecondFactor, withTransaction } from './mfaService.js';
+
+const MFA_PENDING_MS = 5 * 60 * 1000;
 
 const regenerateSession = (req) => new Promise((resolve, reject) => {
     req.session.regenerate((error) => error ? reject(error) : resolve());
@@ -44,12 +49,13 @@ const trustDevice = async (userId, res) => {
     res.cookie(deviceCookieName(userId), token, deviceCookieOptions);
 };
 
-const completeLogin = async (req, res, user, { viaStepUp = false } = {}) => {
+// stepUp names how an unrecognised browser was verified (email_otp, totp, recovery_code); it also earns device trust.
+const completeLogin = async (req, res, user, { stepUp = null } = {}) => {
     const device = await deviceStatus(user.id, req);
     await establishSession(req, user);
     if (device.known) {
         await pool.query('UPDATE trusted_devices SET last_seen_at = now() WHERE user_id = $1 AND token_hash = $2', [user.id, hashDeviceToken(device.token)]);
-    } else if (!device.any || viaStepUp) {
+    } else if (!device.any || stepUp) {
         await trustDevice(user.id, res);
     }
     await composeAuditLogs(auditLog({
@@ -57,14 +63,22 @@ const completeLogin = async (req, res, user, { viaStepUp = false } = {}) => {
         action: 'LOGIN_SUCCESS',
         tableName: 'session',
         recordId: user.id,
-        ...(viaStepUp && { newData: { stepUp: 'email_otp' } }),
+        ...(stepUp && { newData: { stepUp } }),
     }));
-    return res.status(200).json({ message: 'Login successful.', user });
+    return res.status(200).json({ message: 'Login successful.', user: { ...user, mfaEnrolled: await isEnrolled(user.id) } });
 };
 
 export const loginUser = async (req, res, next) => {
     try {
         const user = req.user;
+        if (await isEnrolled(user.id)) {
+            // Enrolled accounts: a trusted browser needs only the password; any other browser must pass TOTP.
+            if ((await deviceStatus(user.id, req)).known) return await completeLogin(req, res, user);
+            await regenerateSession(req);
+            req.session.mfaPending = { userId: user.id, expiresAt: Date.now() + MFA_PENDING_MS };
+            await saveSession(req);
+            return res.status(202).json({ challenge: 'totp', codeLength, message: 'Enter the code from your authenticator app (or a recovery code).' });
+        }
         if (config.loginStepUp === 'new-device') {
             const device = await deviceStatus(user.id, req);
             if (device.any && !device.known) {
@@ -106,8 +120,7 @@ export const loginUser = async (req, res, next) => {
 // POST /auth/login/verify { challengeId, code }: finishes a step-up sign-in.
 export const verifyLoginStepUp = async (req, res, next) => {
     const { challengeId, code } = req.body ?? {};
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (typeof challengeId !== 'string' || !uuid.test(challengeId)) return sendError(res, 404, 'CHALLENGE_NOT_FOUND', 'This sign-in attempt is no longer valid. Sign in again.');
+    if (typeof challengeId !== 'string' || !compareToPattern(challengeId, 'uuid')) return sendError(res, 404, 'CHALLENGE_NOT_FOUND', 'This sign-in attempt is no longer valid. Sign in again.');
     if (typeof code !== 'string') return sendOtpError(res, 'INVALID');
     let client;
     try {
@@ -136,12 +149,42 @@ export const verifyLoginStepUp = async (req, res, next) => {
         }
         await client.query('COMMIT');
         const user = { id: row.id, email: row.email, username: row.username, fullName: row.full_name, roleId: row.role_id };
-        return await completeLogin(req, res, user, { viaStepUp: true });
+        return await completeLogin(req, res, user, { stepUp: 'email_otp' });
     } catch (error) {
         if (client) await client.query('ROLLBACK').catch(() => {});
         return next(error);
     } finally {
         client?.release();
+    }
+};
+
+// POST /auth/login/mfa { code }: second step for an enrolled account on an unrecognised browser. The password step
+// parked { userId, expiresAt } in the (not yet authenticated) session; failures are counted per account in the database.
+export const verifyLoginMfa = async (req, res, next) => {
+    try {
+        const pending = req.session?.mfaPending;
+        if (!pending || !/^\d+$/.test(String(pending.userId)) || pending.expiresAt < Date.now()) {
+            return sendError(res, 401, 'MFA_SESSION_EXPIRED', 'This sign-in attempt has expired. Sign in again.');
+        }
+        const outcome = await withTransaction(async (client) => {
+            const result = await verifySecondFactor(client, pending.userId, req.body?.code);
+            if (!result.ok) {
+                await auditBestEffort(client, { userId: pending.userId, action: 'LOGIN_MFA_FAILED', tableName: 'session', recordId: pending.userId, newData: { reason: result.reason } });
+                return result;
+            }
+            const row = (await client.query(
+                `SELECT id, email, username, full_name, role_id FROM users
+                 WHERE id = $1 AND is_disabled = false AND deleted_at IS NULL AND email_verified_at IS NOT NULL`,
+                [pending.userId],
+            )).rows[0];
+            return row ? { ...result, row } : { ok: false, reason: 'INVALID' };
+        });
+        if (!outcome.ok) return sendMfaFailure(res, outcome.reason);
+        const { row } = outcome;
+        const user = { id: row.id, email: row.email, username: row.username, fullName: row.full_name, roleId: row.role_id };
+        return await completeLogin(req, res, user, { stepUp: outcome.method });
+    } catch (error) {
+        return next(error);
     }
 };
 
@@ -156,7 +199,7 @@ export const logoutUser = async (req, res, next) => {
                 tableName: 'session',
                 recordId: userId,
             })).catch(() => {
-                console.error(JSON.stringify({ event: 'logout_audit_failed', requestId: req.requestId }));
+                logger.error('audit_write_failed', { action: 'LOGOUT' });
             });
         }
         if (req.session) await destroySession(req);
