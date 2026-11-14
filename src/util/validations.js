@@ -4,6 +4,8 @@
 export const PATTERNS = Object.freeze({
     alphanumeric: /^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$/,
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+    // Unanchored, global: finds addresses inside free text (log metadata) so they can be masked. Inputs are length-capped.
+    email_in_text: /[^\s@<>"']{1,64}@[^\s@<>"']{1,255}\.[^\s@<>"']{1,63}/g,
     password: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s])\S{8,}$/,
     // Letters (any script), single spaces, apostrophes, hyphens and periods.
     full_name: /^\p{L}[\p{L}\p{M}\p{N}.'’-]*(?: \p{L}[\p{L}\p{M}\p{N}.'’-]*)*$/u,
@@ -11,10 +13,16 @@ export const PATTERNS = Object.freeze({
     item_id: /^[1-9]\d*$/,
     digits: /^\d+$/,
     slug: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    // Platform dashboard: batch label in seeded usernames, and an existing account role name.
+    seed_label: /^[a-z0-9]{2,8}$/,
+    role_name: /^[a-z][a-z0-9_]{1,49}$/,
     uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     otp_code: /^\d{6}$/,
     idempotency_key: /^[A-Za-z0-9_.:-]{8,100}$/,
     iso_date: /^\d{4}-\d{2}-\d{2}$/,
+    // Branch operations: a 24-hour local time (reporting deadline). Assets: the organization's own asset identifier.
+    clock_time: /^([01]\d|2[0-3]):[0-5]\d$/,
+    asset_tag: /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/,
     // Ticketing: bigint IDs and story points (at most 9999.99).
     bigint_id: /^[1-9]\d{0,18}$/,
     story_points: /^\d{1,4}(?:\.\d{1,2})?$/,
@@ -26,12 +34,17 @@ export const PATTERNS = Object.freeze({
     branch_code: /^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$/,
     external_branch_id: /^[A-Za-z0-9._:-]{1,100}$/,
     money_amount: /^(0|[1-9]\d{0,9})(\.\d{1,2})?$/,
+    // A money_amount that is exactly zero ("0", "0.0", "0.00"), so zero can be refused without converting money to a float.
+    zero_amount: /^0(\.0{1,2})?$/,
     currency_code: /^[A-Z]{3}$/,
     // Capture groups: year, month, day, hour, minute, second, zone, sign, offset hour, offset minute.
     iso_timestamp: /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|([+-])(\d{2}):(\d{2}))$/,
     // Capture group 1 is the integration secret.
     bearer_authorization: /^Bearer ([A-Za-z0-9._~-]{32,256})$/,
     integration_events_path: /^\/integrations\/[1-9]\d*\/events\/?$/,
+    // Automation engine key, and the provider-to-Bean callback path (raw body, signature-authenticated like integration events).
+    automation_provider: /^[a-z][a-z0-9_-]{1,49}$/,
+    automation_callback_path: /^\/automation-callbacks\/runs\/[1-9]\d*\/?$/,
     // Field names whose values are never logged or inspected for markup (credentials, one-time codes).
     sensitive_key: /pass(?:word|wd)|secret|token|authorization|cookie|credential|^code$|^otp|api[_-]?key|app[_-]?key|hash$/i,
     // HTML injection detection (see findUnsafeInput). Each is a separate, simple, bounded pattern.

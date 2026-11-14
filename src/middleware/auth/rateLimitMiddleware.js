@@ -2,7 +2,8 @@ import rateLimit from 'express-rate-limit';
 
 export const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, 
-    limit: 3,
+    // Staff at one branch share an IP; the per-account limiter below is the tight brake.
+    limit: 20,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: {

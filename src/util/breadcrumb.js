@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PATTERNS } from './validations.js';
+import { pushLog } from './logBuffer.js';
 
 // Structured logging for the whole backend: one JSON object per line.
 //   { time, level, event, requestId?, ...fields }
@@ -32,13 +33,16 @@ export const redact = (value, depth = 0) => {
 
 const write = (level, event, fields = {}, context = currentRequest()) => {
     if (levels[level] < threshold) return;
-    const line = JSON.stringify({
+    const entry = {
         time: new Date().toISOString(),
         level,
         event,
         ...(context?.requestId && { requestId: context.requestId }),
         ...redact(fields),
-    });
+    };
+    // The platform dashboard's log inspector reads this in-process copy; it is the same redacted entry as stdout.
+    pushLog(entry);
+    const line = JSON.stringify(entry);
     if (levels[level] >= levels.warn) console.error(line);
     else console.log(line);
 };
@@ -83,6 +87,8 @@ export const startRequestLifecycle = (req, res, next, { onFinish = null } = {}) 
                 path: req.originalUrl.split('?')[0],
                 route: req.route?.path ? `${req.baseUrl ?? ''}${req.route.path}` : null,
                 status,
+                // Set by sessionAuthMiddleware; lets the dashboard's log inspector filter by user ID.
+                ...(req.user?.id && { userId: req.user.id }),
                 outcome: aborted ? 'aborted' : status >= 500 ? 'failed' : status >= 400 ? 'rejected' : 'succeeded',
                 durationMs: Number(process.hrtime.bigint() - context.startedAt) / 1e6,
                 stages: context.stages,

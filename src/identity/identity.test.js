@@ -26,7 +26,8 @@ test('tenant roles map to a fixed, ordered permission set', () => {
     assert.equal(tenantRoleHasPermission('member', 'BRANCH_READ'), true);
     assert.equal(tenantRoleHasPermission('admin', 'INVENTORY_READ'), true);
     assert.equal(tenantRoleHasPermission('owner', 'INVENTORY_READ'), true);
-    for (const permission of ['INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ']) {
+    for (const permission of ['INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ',
+        'AUTOMATIONS_READ', 'AUTOMATIONS_MANAGE']) {
         assert.equal(tenantRoleHasPermission('member', permission), false, `member must not have ${permission}`);
         assert.equal(tenantRoleHasPermission('admin', permission), true);
         assert.equal(tenantRoleHasPermission('owner', permission), true);

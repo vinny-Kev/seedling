@@ -9,9 +9,11 @@
 // owner/admin-only, the exact membership role.
 // A plain member holds no inventory permission through membership (R-002): reading stock needs an owner/admin
 // membership, or an account role that explicitly holds INVENTORY_READ. Members may still list the branches they reach.
-const readOnly = ['BRANCH_READ'];
+// OPERATIONS_ACCESS lets a member submit and read branch reports, but only for branches explicitly assigned to them
+// (operationsCore.reportingReach); a plain member with no assignment sees nothing through it.
+const readOnly = ['BRANCH_READ', 'OPERATIONS_ACCESS'];
 const manage = ['INVENTORY_READ', 'INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ',
-    'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ'];
+    'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ', 'AUTOMATIONS_READ', 'AUTOMATIONS_MANAGE', 'OPERATIONS_ACCESS', 'OPERATIONS_MANAGE', 'ASSETS_READ', 'ASSETS_MANAGE'];
 // Enabling/disabling branching and integration branch policy are owner-only.
 const ownerOnly = ['BRANCH_SETTINGS'];
 

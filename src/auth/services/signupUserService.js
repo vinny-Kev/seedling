@@ -30,8 +30,8 @@ const sendVerificationCode = (to, code, requestId) => sendMail(
 
 // POST /auth/signup: creates an UNVERIFIED account and emails a one-time code. The response is the
 // same whether or not the email is already registered (no account enumeration by email). A repeat
-// submission for an unverified address never replaces the stored password: the original owner of
-// the address is the only one who can complete verification, and the code goes to that mailbox.
+// submission for an unverified address sends a fresh code that carries the new password hash; the password is
+// applied only when that code is verified, so only the mailbox owner can activate it.
 export const signupUserService = async (req, res, next) => {
     const { fullName, username, email, password } = req.body;
     let client;
@@ -47,7 +47,7 @@ export const signupUserService = async (req, res, next) => {
 
         if (inserted.rowCount) {
             const userId = inserted.rows[0].id;
-            const challenge = await issueChallenge(client, { userId, purpose: 'verify_email', email, ipHash: hashIp(clientIp(req)) });
+            const challenge = await issueChallenge(client, { userId, purpose: 'verify_email', email, context: { passwordHash }, ipHash: hashIp(clientIp(req)) });
             await audit(client, { userId, action: 'SIGNUP', tableName: 'users', recordId: userId, newData: { username } });
             await client.query('COMMIT');
             await sendVerificationCode(email, challenge.secret, req.requestId);
@@ -76,7 +76,7 @@ export const signupUserService = async (req, res, next) => {
         const allowed = await checkIssueAllowed(client, existing.id, 'verify_email');
         let code = null;
         if (allowed.allowed) {
-            code = (await issueChallenge(client, { userId: existing.id, purpose: 'verify_email', email, ipHash: hashIp(clientIp(req)) })).secret;
+            code = (await issueChallenge(client, { userId: existing.id, purpose: 'verify_email', email, context: { passwordHash }, ipHash: hashIp(clientIp(req)) })).secret;
         }
         await client.query('COMMIT');
         if (code) await sendVerificationCode(email, code, req.requestId);
@@ -109,7 +109,10 @@ export const verifyEmailService = async (req, res, next) => {
             await client.query('COMMIT'); // persists the failed-attempt counter
             return sendOtpError(res, result.reason);
         }
-        await client.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [user.id]);
+        // The password follows the code: it is the one submitted with the sign-up that triggered this code, so a
+        // pre-registration by someone else cannot leave their password on the mailbox owner's account.
+        const passwordHash = result.challenge.context?.passwordHash ?? null;
+        await client.query('UPDATE users SET email_verified_at = now(), password_hash = COALESCE($2, password_hash) WHERE id = $1', [user.id, passwordHash]);
         await ensureDefaultRole(client, user.id);
         await audit(client, { userId: user.id, action: 'SIGNUP_VERIFIED', tableName: 'users', recordId: user.id });
         await client.query('COMMIT');

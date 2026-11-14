@@ -3,8 +3,8 @@ import express from "express";
 const router = express.Router();
 import { sessionAuthMiddleware } from "../../middleware/auth/sessionAuthMiddleware.js";
 import { requireAccess, tenantFromParam } from "../../middleware/auth/permissionMiddleware.js";
-import {readInventoryService,addInvetoryItemService,updateInventoryItemService,} from "../services/inventoryService.js";
-import {inventoryMiddleware,updateInventoryMiddleware,} from "../../middleware/inventory/inventoryMiddleware.js";
+import {readInventoryService,addInvetoryItemService,updateInventoryItemService,recordStockMovementService,listStockMovementsService,} from "../services/inventoryService.js";
+import {inventoryMiddleware,updateInventoryMiddleware,stockMovementMiddleware,itemIdParam,} from "../../middleware/inventory/inventoryMiddleware.js";
 import { log } from "../../util/breadcrumb.js";
 import { paginationMiddleware } from "../../middleware/fetch/paginationMiddleware.js";
 import { requireTenantMember } from "../../middleware/tenant/requireTenantMember.js";
@@ -62,6 +62,24 @@ router.put("/tenants/:tenant_id/items/:id",
   updateInventoryMiddleware,
   log("INVENTORY_UPDATE", "INVENTORY MIDDLEWARE PASSED - UPDATE DATA VALIDATED"),
   updateInventoryItemService,
+);
+
+// Stock ledger: receipts, manual or periodic issues, waste and counts for one item, and its history.
+router.post("/tenants/:tenant_id/items/:id/movements",
+  sessionAuthMiddleware,
+  requireAccess("INVENTORY_UPDATE", tenantFromParam("tenant_id")),
+  requireTenantMember({ roles: ["owner", "admin"], requireActive: true }),
+  stockMovementMiddleware,
+  recordStockMovementService,
+);
+
+router.get("/tenants/:tenant_id/items/:id/movements",
+  sessionAuthMiddleware,
+  requireAccess("INVENTORY_READ", tenantFromParam("tenant_id")),
+  requireTenantMember(),
+  itemIdParam,
+  paginationMiddleware,
+  listStockMovementsService,
 );
 
 export default router;
