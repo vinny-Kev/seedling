@@ -8,7 +8,7 @@ import {
 } from '../../middleware/auth/rateLimitMiddleware.js';
 import { signupUserService, verifyEmailService, resendVerificationService } from '../services/signupUserService.js';
 import { loginUser, logoutUser, verifyLoginStepUp } from '../services/userSessionService.js';
-import { confirmEmailChange, forgotPassword, requestEmailChange, resetPassword } from '../services/credentialService.js';
+import { changePassword, confirmEmailChange, forgotPassword, requestEmailChange, resetPassword } from '../services/credentialService.js';
 import { sessionAuthMiddleware } from '../../middleware/auth/sessionAuthMiddleware.js';
 import { findAccountPermissions } from '../services/currentUserService.js';
 import { log } from '../../util/breadcrumb.js';
@@ -42,6 +42,8 @@ router.post('/logout',
 
 router.post('/password/forgot', codeRequestLimiter, forgotPassword);
 router.post('/password/reset', passwordResetLimiter, resetPassword);
+
+router.post('/password/change', sessionAuthMiddleware, accountChangeLimiter, changePassword);
 
 router.post('/email-change/request', sessionAuthMiddleware, accountChangeLimiter, requestEmailChange);
 router.post('/email-change/confirm', sessionAuthMiddleware, codeSubmitLimiter, confirmEmailChange);

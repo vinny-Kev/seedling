@@ -52,8 +52,13 @@ export const sessionAuthMiddleware = async (req, res, next) => {
             username: user.username,
             fullName: user.fullName,
             roleId: user.roleId,
+            credentialChangeRequired: user.credentialChangeRequired,
         };
-    return next();
+        // A temporary credential only opens the change-password flow until it is replaced (server-side, not a UI hint).
+        if (user.credentialChangeRequired && !(req.baseUrl === '/auth' && ['/me', '/password/change', '/logout'].includes(req.path))) {
+            return res.status(403).json({ error: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'Change your temporary password to continue.' } });
+        }
+        return next();
 
     } catch (error) {
         return next(error);

@@ -22,6 +22,7 @@ export const PATTERNS = Object.freeze({
     iso_date: /^\d{4}-\d{2}-\d{2}$/,
     // Branch operations: a 24-hour local time (reporting deadline). Assets: the organization's own asset identifier.
     clock_time: /^([01]\d|2[0-3]):[0-5]\d$/,
+    iso_datetime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/,
     asset_tag: /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/,
     // Ticketing: bigint IDs and story points (at most 9999.99).
     bigint_id: /^[1-9]\d{0,18}$/,
