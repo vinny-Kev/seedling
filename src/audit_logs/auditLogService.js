@@ -1,6 +1,7 @@
 import { pool } from '../db/pool.js';
 import { breadcrumb } from '../util/breadcrumb.js';
 import { paginationResult } from '../middleware/fetch/paginationMiddleware.js';
+import { resolvePagination } from '../utils/pagination/index.js';
 
 export const composeAuditLogs = async (
     auditLog, client = pool
@@ -55,9 +56,9 @@ const listAuditLogs =({ tenantScoped }) => async (req, res, next) => {
     try {
         breadcrumb('SERVICE_START', 'Retrieving audit logs');
 
-        const pagination = req.pagination;
-        const hasPagination = Boolean(pagination);
-        const { limit, offset } = pagination ?? {};
+        // Always bounded (QA-002): without paging parameters the first page of 20 is returned with its pagination block.
+        const pagination = resolvePagination(req.pagination);
+        const { limit, offset } = pagination;
         const where = tenantScoped ? 'WHERE tenant_id = $1' : '';
         const scope = tenantScoped ? [req.tenant.id] : [];
 
@@ -66,9 +67,9 @@ const listAuditLogs =({ tenantScoped }) => async (req, res, next) => {
             FROM audit_logs
             ${where}
             ORDER BY created_at DESC, id DESC
-            ${hasPagination ? `LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}` : ''}
+            LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}
         `;
-        const result = await pool.query(query, hasPagination ? [...scope, limit, offset] : scope);
+        const result = await pool.query(query, [...scope, limit, offset]);
 
         const responseObject = result.rows.map(item => ({
             id: item.id,
@@ -83,18 +84,14 @@ const listAuditLogs =({ tenantScoped }) => async (req, res, next) => {
         }))
         const message = responseObject.length ? 'Audit logs retrieved successfully.' : 'No audit logs found.';
 
-        if (hasPagination) {
-            const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM audit_logs ${where}`, scope);
-            const total = countResult.rows[0].total;
+        const countResult = await pool.query(`SELECT COUNT(*)::int AS total FROM audit_logs ${where}`, scope);
+        const total = countResult.rows[0].total;
 
-            return res.status(200).json({
-                message,
-                data: responseObject,
-                pagination: paginationResult(pagination, total, responseObject.length),
-            });
-        }
-
-        return res.status(200).json({ message, data: responseObject });
+        return res.status(200).json({
+            message,
+            data: responseObject,
+            pagination: paginationResult(pagination, total, responseObject.length),
+        });
     } catch (error) {
         return next(error);
     }

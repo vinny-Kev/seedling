@@ -7,9 +7,10 @@ import {
     accountChangeLimiter, codeRequestLimiter, codeSubmitLimiter, loginAccountLimiter, loginLimiter, passwordResetLimiter, signupLimiter,
 } from '../../middleware/auth/rateLimitMiddleware.js';
 import { signupUserService, verifyEmailService, resendVerificationService } from '../services/signupUserService.js';
-import { loginUser, logoutUser, verifyLoginStepUp } from '../services/userSessionService.js';
+import { loginUser, logoutUser, verifyLoginMfa, verifyLoginStepUp } from '../services/userSessionService.js';
 import { changePassword, confirmEmailChange, forgotPassword, requestEmailChange, resetPassword } from '../services/credentialService.js';
-import { sessionAuthMiddleware } from '../../middleware/auth/sessionAuthMiddleware.js';
+import { confirmMfa, enrollMfa, isEnrolled, regenerateRecoveryCodes } from '../services/mfaService.js';
+import { sessionAuthMiddleware, sessionAuthAllowUnenrolled } from '../../middleware/auth/sessionAuthMiddleware.js';
 import { findAccountPermissions } from '../services/currentUserService.js';
 import { log } from '../../util/breadcrumb.js';
 
@@ -35,6 +36,13 @@ router.post('/login/',
 // Second step of a sign-in that needs an emailed code (unrecognised device).
 router.post('/login/verify', codeSubmitLimiter, verifyLoginStepUp);
 
+router.post('/login/mfa', codeSubmitLimiter, verifyLoginMfa);
+
+// MFA management. These accept a signed-in account that has not enrolled yet (that is how it enrols).
+router.post('/mfa/enroll', sessionAuthAllowUnenrolled, accountChangeLimiter, enrollMfa);
+router.post('/mfa/confirm', sessionAuthAllowUnenrolled, codeSubmitLimiter, confirmMfa);
+router.post('/mfa/recovery-codes', sessionAuthAllowUnenrolled, codeSubmitLimiter, regenerateRecoveryCodes);
+
 router.post('/logout',
     log('LOGOUT', 'LOGOUT ROUTE START'),
     logoutUser,
@@ -43,17 +51,17 @@ router.post('/logout',
 router.post('/password/forgot', codeRequestLimiter, forgotPassword);
 router.post('/password/reset', passwordResetLimiter, resetPassword);
 
-router.post('/password/change', sessionAuthMiddleware, accountChangeLimiter, changePassword);
+router.post('/password/change', sessionAuthAllowUnenrolled, accountChangeLimiter, changePassword);
 
 router.post('/email-change/request', sessionAuthMiddleware, accountChangeLimiter, requestEmailChange);
 router.post('/email-change/confirm', sessionAuthMiddleware, codeSubmitLimiter, confirmEmailChange);
 
 router.get('/me',
-    sessionAuthMiddleware,
+    sessionAuthAllowUnenrolled,
     async (req, res, next) => {
         try {
             res.set('Cache-Control', 'no-store');
-            res.status(200).json({ user: { ...req.user, emailVerified: true, permissions: await findAccountPermissions(req.user.id) } });
+            res.status(200).json({ user: { ...req.user, emailVerified: true, mfaEnrolled: await isEnrolled(req.user.id), permissions: await findAccountPermissions(req.user.id) } });
         } catch (error) {
             next(error);
         }

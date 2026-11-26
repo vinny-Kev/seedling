@@ -170,28 +170,26 @@ export const updateInventoryItemService = async (req, res, next) => {
         client = await pool.connect();
         await client.query('BEGIN');
 
-        const { name, sku, quantity, unit, branchId, itemType, consumptionPolicy, reorderThreshold, expectedUpdatedAt } = req.body;
+        const { name, sku, quantity, unit, branchId, itemType, consumptionPolicy, reorderThreshold, updatedAt } = req.body;
 
+        // The version check runs in SQL against the row this transaction has just locked, so no sale or other
+        // writer can slip in between the comparison and the UPDATE. Tolerance of 1 ms: JSON dates carry
+        // milliseconds, the column carries microseconds.
         const existingResult = await client.query(
             `
-            SELECT ${itemColumns}
+            SELECT ${itemColumns},
+                   ($3::timestamptz IS NULL OR ABS(EXTRACT(EPOCH FROM (updated_at - $3::timestamptz))) < 0.001) AS version_matches
             FROM inventory
             WHERE id = $1 AND tenant_id = $2
             FOR UPDATE
             `,
-            [req.params.id, req.tenant.id]
+            [req.params.id, req.tenant.id, updatedAt ?? null]
         );
 
-        const oldItem = existingResult.rows[0];
-        if (!oldItem) {
+        const { version_matches: versionMatches, ...oldItem } = existingResult.rows[0] ?? {};
+        if (!existingResult.rowCount) {
             await client.query('ROLLBACK');
             return res.status(404).json({ message: 'Inventory item not found.' });
-        }
-
-        // The row is locked, so a sale applied since the client read it is visible here: refuse to overwrite it with a stale quantity.
-        if (expectedUpdatedAt !== undefined && new Date(oldItem.updated_at).getTime() !== expectedUpdatedAt) {
-            await client.query('ROLLBACK');
-            return res.status(409).json({ error: { code: 'STALE_ITEM', message: 'This item changed since you loaded it. Reload and try again.' } });
         }
 
         const enabled = await branchingEnabled(client, req.tenant.id);
@@ -222,6 +220,13 @@ export const updateInventoryItemService = async (req, res, next) => {
                 }
                 throw new BranchError(409, 'BRANCH_REQUIRED', 'Unassigned stock is frozen while branching is enabled: assign it to a branch first.');
             }
+        }
+
+        // Checked after the branch rules so a caller outside the item's reach still gets 404, never a conflict.
+        if (!versionMatches) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: { code: 'INVENTORY_STALE', requestId: req.requestId,
+                message: 'This item changed since you loaded it (for example a sale was recorded). Reload it and try again.' } });
         }
 
         const result = await client.query(

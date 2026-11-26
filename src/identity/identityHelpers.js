@@ -7,11 +7,11 @@ import { logger } from '../util/breadcrumb.js';
 export const normalizeEmail = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 export const isValidEmail = (email) => email.length > 0 && email.length <= 254 && compareToPattern(email, 'email');
 
-// Same rule as signup has always used: 8-20 chars, upper+lower+digit+symbol, no whitespace, <= 72 bytes.
+// 8-64 chars (was 8-20; the cap blocked passphrases, and existing passwords stay valid), upper+lower+digit+symbol, no whitespace, <= 72 bytes.
 export const isValidNewPassword = (password) => typeof password === 'string'
-    && Buffer.byteLength(password, 'utf8') <= 72 && compareToPattern(password, 'password') && inRangeOfLength(password, 8, 20);
+    && Buffer.byteLength(password, 'utf8') <= 72 && compareToPattern(password, 'password') && inRangeOfLength(password, 8, 64);
 
-export const passwordMessage = 'Password must be 8 to 20 characters, include upper and lower case letters, a number and a symbol, and use at most 72 UTF-8 bytes.';
+export const passwordMessage = 'Password must be 8 to 64 characters, include upper and lower case letters, a number and a symbol, and use at most 72 UTF-8 bytes.';
 
 // Letters (any script), single spaces, apostrophes, hyphens and periods; 2-100 characters.
 export const normalizeFullName = (value) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
@@ -25,6 +25,13 @@ export const maskEmail = (email) => {
 // Audit helper: never pass secrets, codes, tokens or full request bodies into newData.
 export const audit = (client, { userId = null, tenantId = null, action, tableName = null, recordId = null, oldData = null, newData = null }) =>
     composeAuditLogs(auditLog({ userId, tenantId, action, tableName, recordId, oldData, newData }), client);
+
+// Same statement as `audit` (one INSERT into audit_logs) that stores nothing: used by the account-enumeration decoy path.
+export const auditDecoy = (client) => client.query(
+    `INSERT INTO audit_logs (user_id, tenant_id, action, table_name, record_id, old_data, new_data, created_at, branch_id)
+     SELECT $1::bigint,$2::bigint,$3::varchar,$4::varchar,$5::bigint,$6::jsonb,$7::jsonb,$8::timestamptz,$9::bigint WHERE false`,
+    [null, null, 'DECOY', 'users', null, null, null, new Date(), null],
+);
 
 // Best-effort audit inside a transaction whose own writes must survive (failures must not change the
 // response). A failed INSERT would abort the whole transaction and turn the caller's COMMIT into a silent

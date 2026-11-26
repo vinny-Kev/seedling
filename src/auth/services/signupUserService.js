@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt';
 import { pool } from '../../db/pool.js';
-import { checkIssueAllowed, hashIp, issueChallenge, policy, verifyOtp } from '../../identity/challengeService.js';
+import { checkIssueAllowed, decoyIssueChallenge, hashIp, issueChallenge, policy, verifyOtp } from '../../identity/challengeService.js';
 import { audit, auditBestEffort, clientIp, codeLength, ensureDefaultRole, normalizeEmail, resendSeconds, sendError, sendOtpError } from '../../identity/identityHelpers.js';
 import { sendMail } from '../../mail/mailer.js';
 import { appLink, templates } from '../../mail/templates.js';
@@ -23,6 +23,8 @@ const mayNotify = (email) => {
     return true;
 };
 
+// Mail is never awaited on these public endpoints: whether a message goes out depends on whether the address has an
+// account, so waiting for SMTP would let response time reveal that. sendMail never throws (it returns false).
 const sendVerificationCode = (to, code, requestId) => sendMail(
     { to, template: 'verifyEmail', ...templates.verifyEmail({ code, minutes: policy.otpMinutes }) },
     { requestId },
@@ -50,7 +52,7 @@ export const signupUserService = async (req, res, next) => {
             const challenge = await issueChallenge(client, { userId, purpose: 'verify_email', email, context: { passwordHash }, ipHash: hashIp(clientIp(req)) });
             await audit(client, { userId, action: 'SIGNUP', tableName: 'users', recordId: userId, newData: { username } });
             await client.query('COMMIT');
-            await sendVerificationCode(email, challenge.secret, req.requestId);
+            void sendVerificationCode(email, challenge.secret, req.requestId);
             return accepted(res);
         }
 
@@ -68,7 +70,7 @@ export const signupUserService = async (req, res, next) => {
         if (existing.email_verified_at) {
             await client.query('COMMIT');
             if (mayNotify(email)) {
-                await sendMail({ to: email, template: 'accountExists', ...templates.accountExists({ url: appLink('/login') }) }, { requestId: req.requestId });
+                void sendMail({ to: email, template: 'accountExists', ...templates.accountExists({ url: appLink('/login') }) }, { requestId: req.requestId });
             }
             return accepted(res);
         }
@@ -79,7 +81,7 @@ export const signupUserService = async (req, res, next) => {
             code = (await issueChallenge(client, { userId: existing.id, purpose: 'verify_email', email, context: { passwordHash }, ipHash: hashIp(clientIp(req)) })).secret;
         }
         await client.query('COMMIT');
-        if (code) await sendVerificationCode(email, code, req.requestId);
+        if (code) void sendVerificationCode(email, code, req.requestId);
         return accepted(res);
     } catch (error) {
         if (client) await client.query('ROLLBACK').catch(() => {});
@@ -137,11 +139,15 @@ export const resendVerificationService = async (req, res, next) => {
                 'SELECT id FROM users WHERE lower(email) = $1 AND email_verified_at IS NULL AND is_disabled = false AND deleted_at IS NULL FOR UPDATE', [email],
             )).rows[0];
             let code = null;
-            if (user && (await checkIssueAllowed(client, user.id, 'verify_email')).allowed) {
+            // Same statements for a real, throttled or unknown address (see decoyIssueChallenge).
+            const allowed = await checkIssueAllowed(client, user?.id ?? 0, 'verify_email');
+            if (user && allowed.allowed) {
                 code = (await issueChallenge(client, { userId: user.id, purpose: 'verify_email', email, ipHash: hashIp(clientIp(req)) })).secret;
+            } else {
+                await decoyIssueChallenge(client, { purpose: 'verify_email' });
             }
             await client.query('COMMIT');
-            if (code) await sendVerificationCode(email, code, req.requestId);
+            if (code) void sendVerificationCode(email, code, req.requestId);
         }
         return res.status(202).json({ status: 'verification_sent', codeLength, retryAfterSeconds: resendSeconds, message: 'If that address has an unverified account, a new code has been sent.' });
     } catch (error) {

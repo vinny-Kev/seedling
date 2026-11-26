@@ -141,15 +141,17 @@ export const updateInventoryMiddleware = (req, res, next) => {
     const classification = parseClassification(body);
     if (classification.error) return res.status(400).json({ message: classification.error });
 
-    // Optional optimistic-concurrency token: the updatedAt the client last read (see updateInventoryItemService).
-    let expectedUpdatedAt;
+    // Optional optimistic-concurrency token: the item's `updatedAt` as the client last read it. When present, the
+    // update is refused (409) if the item has changed since.
+    let updatedAt;
     if (body.updatedAt !== undefined) {
-        const parsed = typeof body.updatedAt === 'string' ? Date.parse(body.updatedAt) : Number.NaN;
-        if (!Number.isFinite(parsed)) return res.status(400).json({ message: 'updatedAt must be the timestamp returned by the last read.' });
-        expectedUpdatedAt = parsed;
+        if (typeof body.updatedAt !== 'string' || !compareToPattern(body.updatedAt, 'iso_timestamp') || !Number.isFinite(Date.parse(body.updatedAt))) {
+            return res.status(400).json({ error: { code: 'INVALID_UPDATED_AT', message: 'updatedAt must be the ISO 8601 timestamp the item was last read with.' } });
+        }
+        updatedAt = new Date(body.updatedAt).toISOString();
     }
 
     req.params.id = id;
-    req.body = { name, sku, quantity, unit, ...classification, ...(branchId !== undefined && { branchId }), ...(expectedUpdatedAt !== undefined && { expectedUpdatedAt }) };
+    req.body = { name, sku, quantity, unit, ...classification, ...(branchId !== undefined && { branchId }), ...(updatedAt !== undefined && { updatedAt }) };
     return next();
 };
