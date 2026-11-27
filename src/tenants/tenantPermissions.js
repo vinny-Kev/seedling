@@ -13,7 +13,9 @@
 // (operationsCore.reportingReach); a plain member with no assignment sees nothing through it.
 const readOnly = ['BRANCH_READ', 'OPERATIONS_ACCESS'];
 const manage = ['INVENTORY_READ', 'INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ',
-    'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ', 'AUTOMATIONS_READ', 'AUTOMATIONS_MANAGE', 'OPERATIONS_ACCESS', 'OPERATIONS_MANAGE', 'ASSETS_READ', 'ASSETS_MANAGE'];
+    'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ', 'AUTOMATIONS_READ', 'AUTOMATIONS_MANAGE', 'OPERATIONS_ACCESS', 'OPERATIONS_MANAGE', 'ASSETS_READ', 'ASSETS_MANAGE',
+    // Bean Connect: per-person work data. Owners and admins only; the routes also require the owner/admin tenant role.
+    'CONNECT_CONTEXT_READ'];
 // Enabling/disabling branching and integration branch policy are owner-only.
 const ownerOnly = ['BRANCH_SETTINGS'];
 

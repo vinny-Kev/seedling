@@ -43,6 +43,8 @@ export const PATTERNS = Object.freeze({
     // Capture group 1 is the integration secret.
     bearer_authorization: /^Bearer ([A-Za-z0-9._~-]{32,256})$/,
     integration_events_path: /^\/integrations\/[1-9]\d*\/events\/?$/,
+    // Bean Connect context read by the Forge app: server-to-server POST authenticated by the integration credential.
+    integration_connect_context_path: /^\/integrations\/[1-9]\d*\/connect\/context\/?$/,
     // Automation engine key, and the provider-to-Bean callback path (raw body, signature-authenticated like integration events).
     automation_provider: /^[a-z][a-z0-9_-]{1,49}$/,
     automation_callback_path: /^\/automation-callbacks\/runs\/[1-9]\d*\/?$/,
