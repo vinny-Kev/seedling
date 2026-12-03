@@ -2,6 +2,7 @@
 // transport, challenge hashing and configuration validation.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { devNull } from 'node:os';
 import { test } from 'node:test';
 
 process.env.DATABASE_URL = '';
@@ -136,7 +137,7 @@ test('configuration fails fast with actionable messages', () => {
         try {
             execFileSync(process.execPath, ['--input-type=module', '-e', "import('./src/config.js').then(()=>console.log('OK'))"], {
                 cwd: new URL('../..', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-                env: { PATH: process.env.PATH, SESSION_SECRET: process.env.SESSION_SECRET, DB_HOST: 'localhost', DB_NAME: 'x', DB_USER: 'x', DB_PASSWORD: 'x', APP_ORIGINS: 'http://localhost:5173', ...env },
+                env: { PATH: process.env.PATH, DOTENV_CONFIG_PATH: devNull, SESSION_SECRET: process.env.SESSION_SECRET, DB_HOST: 'localhost', DB_NAME: 'x', DB_USER: 'x', DB_PASSWORD: 'x', APP_ORIGINS: 'http://localhost:5173', ...env },
             });
             return 'OK';
         } catch (error) {
@@ -197,7 +198,7 @@ test('TRUST_PROXY is required in production and strictly validated', () => {
         try {
             return execFileSync(process.execPath, ['--input-type=module', '-e', "const { config } = await import('./src/config.js'); console.log('OK ' + config.trustProxyHops)"], {
                 cwd: new URL('../..', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-                env: { PATH: process.env.PATH, SESSION_SECRET: process.env.SESSION_SECRET, DB_HOST: 'localhost', DB_NAME: 'x', DB_USER: 'x', DB_PASSWORD: 'x',
+                env: { PATH: process.env.PATH, DOTENV_CONFIG_PATH: devNull, SESSION_SECRET: process.env.SESSION_SECRET, DB_HOST: 'localhost', DB_NAME: 'x', DB_USER: 'x', DB_PASSWORD: 'x',
                     APP_ORIGINS: 'http://localhost:5173', MAIL_TRANSPORT: 'capture', ...env },
             }).trim();
         } catch (error) {
