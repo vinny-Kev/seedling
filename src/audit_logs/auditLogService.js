@@ -1,7 +1,7 @@
 import { pool } from '../db/pool.js';
 import { breadcrumb } from '../util/breadcrumb.js';
 import { paginationResult } from '../middleware/fetch/paginationMiddleware.js';
-import { resolvePagination } from '../utils/pagination/index.js';
+import { resolvePagination } from '../util/pagination/index.js';
 
 export const composeAuditLogs = async (
     auditLog, client = pool

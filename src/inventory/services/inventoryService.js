@@ -4,7 +4,7 @@ import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
 import { breadcrumb, logger } from '../../util/breadcrumb.js';
 import { paginationResult } from '../../middleware/fetch/paginationMiddleware.js';
 import { BranchError, branchScope, branchingEnabled, guardBranch, loadWritableBranch } from '../../branches/services/branchAccess.js';
-import { buildTenantQueryContext, resolvePagination } from '../../utils/index.js';
+import { buildTenantQueryContext, resolvePagination } from '../../util/index.js';
 import { parsePositiveId } from '../../util/validations.js';
 
 // Branch rules (bean-docs/docs/branches/MULTI_BRANCH_ARCHITECTURE.md): with branching off, everything behaves as

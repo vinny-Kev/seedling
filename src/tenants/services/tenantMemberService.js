@@ -4,7 +4,7 @@ import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
 import { compareToPattern, inRangeOfLength, isPlainObject, parsePositiveId } from '../../util/validations.js';
 import { isTenantManager, TENANT_ROLES } from '../tenantPermissions.js';
 import { paginationResult } from '../../middleware/fetch/paginationMiddleware.js';
-import { resolvePagination } from '../../utils/index.js';
+import { resolvePagination } from '../../util/index.js';
 
 // Membership rules
 // - owner: add members with any role, change any other member's role, remove any other member.
