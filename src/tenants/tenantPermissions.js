@@ -15,7 +15,9 @@ const readOnly = ['BRANCH_READ', 'OPERATIONS_ACCESS'];
 const manage = ['INVENTORY_READ', 'INVENTORY_CREATE', 'INVENTORY_UPDATE', 'INTEGRATIONS_READ', 'INTEGRATIONS_MANAGE', 'AUDIT_READ',
     'BRANCH_READ', 'BRANCH_MANAGE', 'SALES_READ', 'AUTOMATIONS_READ', 'AUTOMATIONS_MANAGE', 'OPERATIONS_ACCESS', 'OPERATIONS_MANAGE', 'ASSETS_READ', 'ASSETS_MANAGE',
     // Bean Connect: per-person work data. Owners and admins only; the routes also require the owner/admin tenant role.
-    'CONNECT_CONTEXT_READ'];
+    'CONNECT_CONTEXT_READ',
+    // HR directory (the organization data Bean Connect reads): owners and admins only, like the routes require.
+    'HR_DIRECTORY_MANAGE'];
 // Enabling/disabling branching and integration branch policy are owner-only.
 const ownerOnly = ['BRANCH_SETTINGS'];
 
