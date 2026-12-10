@@ -51,7 +51,10 @@ The server listens on `http://127.0.0.1:3000`. `GET /health` is liveness, `GET /
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `DATABASE_URL` | yes | PostgreSQL connection string |
+| `APP_ENV` | no | `development` (default), `staging` or `production` |
+| `DATABASE_URL` | yes, except staging | PostgreSQL connection string |
+| `STAGING_DB` | staging only | Connection string used when `APP_ENV=staging` |
+| `ALLOW_REMOTE_DB` | no | `true` lets development use a database on another machine |
 | `SESSION_SECRET` | yes | At least 32 random characters |
 | `APP_ORIGINS` | yes | Comma-separated browser origins allowed to make changes |
 | `PORT`, `HOST` | no | Default `3000`, `127.0.0.1` |
@@ -59,6 +62,9 @@ The server listens on `http://127.0.0.1:3000`. `GET /health` is liveness, `GET /
 | `NODE_ENV` | no | `production` marks the session cookie `Secure` |
 | `DB_POOL_MAX` | no | Default 10 |
 | `LOG_LEVEL` | no | `debug`, `info`, `warn`, `error`, `silent` |
+
+Environment rules and the branch flow are in
+[branching and environments](docs/engineering/branching-and-environments.md).
 
 ## Migrations
 
@@ -133,7 +139,8 @@ This repository was produced from Bean's repository with `git-filter-repo`. It i
 
 ## Contributing
 
-Open an issue before a large change. Keep every query on tenant data filtered by `tenant_id`, change stock only
+Open an issue before a large change. Work on your own branch and open a pull request into `main-staging`
+([branching and environments](docs/engineering/branching-and-environments.md)). Run `npm run hooks:install` once. Keep every query on tenant data filtered by `tenant_id`, change stock only
 through movements, add a test that fails without your change, and run `npm test`. New schema changes go in a new
 numbered file under `db/migrations`; never edit an applied one.
 
