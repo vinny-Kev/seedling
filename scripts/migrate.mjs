@@ -3,11 +3,8 @@
 //   node scripts/migrate.mjs status                         read-only; reports applied/pending/drift
 //   node scripts/migrate.mjs apply                          dry run: lists what would run
 //   node scripts/migrate.mjs apply --execute --confirm-database <name>
-//   node scripts/migrate.mjs baseline --through 009 --confirm-database <name>
-//                                                           records versions as applied WITHOUT running them
-//                                                           (for a database that already has them)
 //
-// Nothing is executed unless --execute (or baseline) is given together with the exact name of the
+// Nothing is executed unless --execute is given together with the exact name of the
 // connected database, so a stray .env pointing at a shared database cannot be modified by accident.
 // Every migration runs in its own transaction together with its tracking row.
 import { fileURLToPath } from 'node:url';
@@ -26,7 +23,7 @@ const exitWith = async (code) => { await client.end().catch(() => {}); process.e
 
 try {
     const { rows: [{ database }] } = await client.query('SELECT current_database() AS database');
-    const target = config.database.connectionString ? `${new URL(config.database.connectionString).hostname}/${database}` : `${config.database.host}/${database}`;
+    const target = `${new URL(config.database.connectionString).hostname}/${database}`;
     console.log(`Target database: ${target}`);
 
     const hasTable = (await client.query(`SELECT to_regclass('public.schema_migrations') AS name`)).rows[0].name !== null;
@@ -68,20 +65,7 @@ try {
         await exitWith(0);
     }
 
-    if (command === 'baseline') {
-        const through = option('through');
-        if (!/^\d{3}$/.test(through ?? '')) { console.error('--through NNN is required (e.g. 009).'); await exitWith(1); }
-        if (!confirmed) { console.error(`--confirm-database must equal "${database}".`); await exitWith(1); }
-        await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
-            version text PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-        for (const file of plan.pending.filter((f) => f.version <= through)) {
-            await client.query('INSERT INTO schema_migrations (version, name, checksum) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [file.version, file.name, file.checksum]);
-            console.log(`recorded (not executed) ${file.name}`);
-        }
-        await exitWith(0);
-    }
-
-    console.error(`Unknown command "${command}". Use status, apply or baseline.`);
+    console.error(`Unknown command "${command}". Use status or apply.`);
     await exitWith(1);
 } catch (error) {
     console.error(`Migration runner error: ${error.code ?? error.name}`);

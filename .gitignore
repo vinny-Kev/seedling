@@ -1,18 +1,6 @@
 .env
 .env.*
 !.env.example
-
 node_modules/
-logs/
-*.log
 coverage/
-
-*.dump
-*.backup
-local-db-dumps/
-
-# Local API client exports and abandoned scratch tests are not part of the source suite.
-tests/requestly-collection.json
-src/middleware/tests/
-.mail-outbox/
-
+*.log
