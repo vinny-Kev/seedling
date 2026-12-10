@@ -7,7 +7,8 @@ import { paginationResult } from '../middleware/fetch/paginationMiddleware.js';
 import { resolvePagination } from '../util/pagination/paginationDefaults.js';
 import { parseProduct } from './productValidation.js';
 
-const select = `SELECT p.*, b.quantity FROM products p
+const select = `SELECT p.id, p.sku, p.name, p.description, p.unit, p.category_id, p.reorder_threshold, p.archived_at,
+        p.created_at, p.updated_at, b.quantity FROM products p
     JOIN inventory_balances b ON b.tenant_id = p.tenant_id AND b.product_id = p.id`;
 
 export const presentProduct = (row) => ({

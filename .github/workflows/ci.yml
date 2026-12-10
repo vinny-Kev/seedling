@@ -1,0 +1,105 @@
+# The merge gate for main, main-staging and staging. Every job must be a required status check in branch
+# protection, or this file is advisory only. See docs/engineering/branching-and-environments.md.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, main-staging, staging]
+  push:
+    branches: [main, main-staging, staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 22
+  # What this change is compared with: the target branch of a pull request, or the previous tip of a push.
+  BEFORE: ${{ github.event.before }}
+  BASE_REF: ${{ github.base_ref }}
+
+jobs:
+  guardrails:
+    name: Guardrails (code and migration rules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Code rules G1-G6 and migration rules M1-M4
+        run: |
+          if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"
+          else base=origin/main; fi
+          node scripts/guardrails/check-diff.mjs --base "$base"
+          node scripts/guardrails/check-migrations.mjs --base "$base"
+
+  # Scans exactly the commits this change adds. The release is verified against its published checksum.
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.24.3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $tarball\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum --check --strict
+          tar -xzf "$tarball" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Scan for secrets
+        run: |
+          if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"
+          else base=origin/main; fi
+          gitleaks git --no-banner --redact --verbose --exit-code 1 --log-opts="$base..HEAD" .
+
+  test:
+    name: Migrations, tests and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: seedling_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d seedling_ci"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/seedling_test
+      # Throwaway CI-only values; they protect nothing.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/seedling_ci
+      SESSION_SECRET: ci-session-secret-not-real-0123456789abcdef
+      APP_ORIGINS: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Schema from scratch with the real migration runner
+        run: |
+          node scripts/migrate.mjs apply --execute --confirm-database seedling_ci
+          node scripts/migrate.mjs status
+      - run: npm test

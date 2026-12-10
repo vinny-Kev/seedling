@@ -22,4 +22,4 @@
 ## Not done
 
 Row-Level Security, invitations, password reset, MFA, tenant deletion, multiple warehouses, reserved stock,
-purchase or sales orders, CSV import, CI and a deployment image.
+purchase or sales orders, CSV import and a deployment image.

@@ -1,4 +1,5 @@
 import express from 'express';
+// guardrail-allow G6: the readiness probe's whole job is to ask the database if it answers.
 import { pool } from '../../db/pool.js';
 
 const databaseCheckTimeoutMs = 2000;
@@ -9,6 +10,7 @@ export const checkDatabase = async (client = pool) => {
     let timer;
     try {
         await Promise.race([
+            // guardrail-allow G6: same readiness probe.
             client.query('SELECT 1'),
             new Promise((_resolve, reject) => {
                 timer = setTimeout(() => reject(new Error('Database check timed out.')), databaseCheckTimeoutMs);

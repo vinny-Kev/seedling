@@ -1,0 +1,27 @@
+#!/bin/sh
+# Seedling pre-push guardrails: runs the CI code and migration rules (G1-G6, M1-M4) on exactly the commits being
+# pushed (not on uncommitted files), so a violation is caught before it reaches a pull request.
+# Install once per clone: npm run hooks:install
+# Bypass in an emergency: git push --no-verify (CI still runs the same checks on the pull request).
+# Compare against another branch: GUARDRAIL_BASE=origin/staging git push
+
+command -v node >/dev/null 2>&1 || PATH="$HOME/.local/node/bin:$PATH"
+if ! command -v node >/dev/null 2>&1; then
+    echo "pre-push: node not found, guardrails skipped (CI still runs them)." >&2
+    exit 0
+fi
+
+base="${GUARDRAIL_BASE:-origin/main}"
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac   # all zeros: branch deletion, nothing to check
+    case "$local_ref" in refs/heads/*) ;; *) continue ;; esac
+    echo "pre-push: guardrails for ${local_ref#refs/heads/} against $base"
+    node scripts/guardrails/check-diff.mjs --base "$base" --head "$local_sha" || status=1
+    node scripts/guardrails/check-migrations.mjs --base "$base" --head "$local_sha" || status=1
+done
+
+if [ "$status" -ne 0 ]; then
+    echo "pre-push: push blocked. Fix the violations above, or annotate a justified exception with \"guardrail-allow <ID>: <reason>\"." >&2
+fi
+exit "$status"

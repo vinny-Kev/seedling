@@ -10,6 +10,8 @@ import { productNotFound } from '../../products/productService.js';
 
 const maxQuantity = 2147483647;
 
+const movementColumns = 'id, movement_type, delta, quantity_after, reason, actor_user_id, created_at';
+
 const movementView = (row) => ({
     id: Number(row.id), type: row.movement_type, delta: row.delta, quantityAfter: row.quantity_after, reason: row.reason,
     actorUserId: Number(row.actor_user_id), createdAt: row.created_at,
@@ -54,7 +56,7 @@ export const recordStockMovementService = async (req, res) => {
         // An adjustment that matches the books (delta 0) is still recorded: it is evidence the stock was counted.
         const movement = (await client.query(
             `INSERT INTO inventory_movements (tenant_id, product_id, movement_type, delta, quantity_after, reason, actor_user_id, request_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${movementColumns}`,
             [req.tenant.id, productId, type, delta, quantityAfter, reason, req.user.id, req.requestId],
         )).rows[0];
         await composeAuditLogs(auditLog({ userId: req.user.id, tenantId: req.tenant.id, action: 'RECORD STOCK MOVEMENT', tableName: 'inventory_movements',
@@ -76,7 +78,7 @@ export const listStockMovementsService = async (req, res) => {
     const params = [req.tenant.id, productId];
     const { total } = (await pool.query('SELECT COUNT(*)::int AS total FROM inventory_movements WHERE tenant_id = $1 AND product_id = $2', params)).rows[0];
     const rows = await pool.query(
-        `SELECT m.*, u.full_name AS actor FROM inventory_movements m JOIN users u ON u.id = m.actor_user_id
+        `SELECT m.id, m.movement_type, m.delta, m.quantity_after, m.reason, m.actor_user_id, m.created_at, u.full_name AS actor FROM inventory_movements m JOIN users u ON u.id = m.actor_user_id
          WHERE m.tenant_id = $1 AND m.product_id = $2 ORDER BY m.id DESC LIMIT $3 OFFSET $4`,
         [...params, page.limit, page.offset]);
     return res.status(200).json({
