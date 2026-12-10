@@ -4,7 +4,7 @@
 
 Seedling is a multi-tenant inventory backend. People sign up, create an organization, add members, keep a catalog of products and categories, and move stock. Each organization sees only its own data.
 
-It is a curated, history-filtered derivative of a larger private codebase (Bean), extended into a standalone service so that I have something I can show. I set the scope and the engineering rules; coding agents wrote most of the new code. The earliest commits are filtered snapshots that do not run. The first commit of the standalone service that does is `107418e`, "feat: categories, products and ledger-recorded stock movements". Treat the history as an edited record, not an untouched fork.
+It is a curated, history-filtered derivative of a larger private codebase (Bean), extended into a standalone service so that I have something I can show. The earliest commits are filtered snapshots that do not run. The first commit of the standalone service that does is `107418e`, "feat: categories, products and ledger-recorded stock movements". Treat the history as an edited record, not an untouched fork.
 
 ## Architecture
 
