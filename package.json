@@ -11,7 +11,9 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\" \"scripts/guardrails/*.test.mjs\"",
+    "check:guardrails": "node scripts/guardrails/check-diff.mjs && node scripts/guardrails/check-migrations.mjs",
+    "hooks:install": "git config core.hooksPath .githooks",
     "migrate:status": "node scripts/migrate.mjs status",
     "migrate:apply": "node scripts/migrate.mjs apply"
   },

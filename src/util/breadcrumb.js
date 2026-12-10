@@ -40,7 +40,9 @@ const write = (level, event, fields = {}, context = currentRequest()) => {
         ...redact(fields),
     };
     const line = JSON.stringify(entry);
+    // guardrail-allow G5: this is the redacting logger itself.
     if (levels[level] >= levels.warn) console.error(line);
+    // guardrail-allow G5: this is the redacting logger itself.
     else console.log(line);
 };
 

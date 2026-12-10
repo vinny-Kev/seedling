@@ -11,7 +11,7 @@ if (!/^[a-z0-9_]+_test$/.test(databaseName)) throw new Error(`Refusing to run te
 export const origin = 'http://app.test';
 Object.assign(process.env, {
     DATABASE_URL: databaseUrl, SESSION_SECRET: 'test-only-session-secret-0123456789abcdef', APP_ORIGINS: origin,
-    NODE_ENV: 'test', RATE_LIMIT_DISABLED: 'true', LOG_LEVEL: 'silent', TRUST_PROXY: '0',
+    NODE_ENV: 'test', APP_ENV: 'development', RATE_LIMIT_DISABLED: 'true', LOG_LEVEL: 'silent', TRUST_PROXY: '0',
 });
 
 const withClient = async (connectionString, work) => {
