@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Multi-tenant inventory management backend",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=20.12"
