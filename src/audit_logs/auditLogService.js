@@ -14,7 +14,7 @@ export const getTenantAuditLogs = async (req, res) => {
     const total = (await pool.query('SELECT COUNT(*)::int AS total FROM audit_logs WHERE tenant_id = $1', [req.tenant.id])).rows[0].total;
     const rows = await pool.query(
         `SELECT id, user_id, action, table_name, record_id, old_data, new_data, created_at
-         FROM audit_logs WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+         FROM audit_logs WHERE tenant_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3`,
         [req.tenant.id, pagination.limit, pagination.offset],
     );
     return res.status(200).json({

@@ -11,6 +11,7 @@ export const PATTERNS = Object.freeze({
     item_id: /^[1-9]\d*$/,
     digits: /^\d+$/,
     slug: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/,
     idempotency_key: /^[A-Za-z0-9_.:-]{8,100}$/,
     // Field names whose values are never written to logs or audit rows.
     sensitive_key: /pass(?:word|wd)|secret|token|authorization|cookie|credential|api[_-]?key|hash$/i,

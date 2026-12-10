@@ -42,7 +42,7 @@ CREATE TABLE audit_logs (
     new_data jsonb,
     created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_audit_logs_tenant ON audit_logs (tenant_id, created_at DESC, id DESC);
+CREATE INDEX idx_audit_logs_tenant ON audit_logs (tenant_id, id DESC);
 
 -- Shared guard for tables whose rows are history. Row triggers do not stop TRUNCATE or a table owner
 -- dropping the trigger: it protects against application bugs, not against a database administrator.

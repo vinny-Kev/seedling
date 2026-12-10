@@ -16,6 +16,20 @@ describe('products and categories', () => {
         assert.deepEqual([created.status, created.body.data.sku, created.body.data.quantity], [201, 'BOLT-8', 0]);
     });
 
+    test('input the database cannot store is a client error, not a 500', async () => {
+        const product = await app.product(t);
+        const attempts = [
+            t.admin.post(`${t.url}/products`, { sku: 'NUL-1', name: 'a\u0000b' }),
+            t.admin.post(`${t.url}/products`, { sku: '\u00df'.repeat(64), name: 'x' }),
+            t.admin.patch(product.url, { name: 'x', updatedAt: '1' }),
+            t.admin.get(`${t.url}/products?q=%00`),
+            t.admin.post('/tenants', { name: 'Keyed', slug: 'keyed-co' }, { 'idempotency-key': 'short' }),
+        ];
+        for (const response of await Promise.all(attempts)) assert.equal(response.status, 400, JSON.stringify(response.body));
+        const charset = await t.admin.request('POST', `${t.url}/categories`, '{"name":"x"}', { 'content-type': 'application/json; charset=latin9' });
+        assert.equal(charset.status, 415);
+    });
+
     test('a SKU is unique within a tenant and free to reuse in another', async () => {
         const other = await app.tenant();
         await app.product(t, { sku: 'DUP-1' });

@@ -9,6 +9,8 @@ const parseInteger = (value) => {
     return Number.isSafeInteger(parsed) ? parsed : null;
 };
 
+const invalid = (res, message) => res.status(400).json({ error: { code: 'INVALID_PAGINATION', message } });
+
 export const paginationMiddleware = (req, res, next) => {
     const { page: rawPage, limit: rawLimit, offset: rawOffset } = req.query;
     const hasPage = rawPage !== undefined;
@@ -22,14 +24,12 @@ export const paginationMiddleware = (req, res, next) => {
     }
 
     if (hasPage && hasOffset) {
-        return res.status(400).json({ message: 'Use either page or offset, not both.' });
+        return invalid(res, 'Use either page or offset, not both.');
     }
 
     const limit = hasLimit ? parseInteger(rawLimit) : 20;
     if (limit === null || limit < 1 || limit > 20) {
-        return res.status(400).json({
-            message: 'The limit must be an integer between 1 and 20.',
-        });
+        return invalid(res, 'The limit must be an integer between 1 and 20.');
     }
 
     let page;
@@ -37,19 +37,17 @@ export const paginationMiddleware = (req, res, next) => {
     if (hasPage) {
         page = parseInteger(rawPage);
         if (page === null || page < 1) {
-            return res.status(400).json({ message: 'The page must be a positive integer.' });
+            return invalid(res, 'The page must be a positive integer.');
         }
 
         offset = (page - 1) * limit;
         if (!Number.isSafeInteger(offset)) {
-            return res.status(400).json({ message: 'The requested page is too large.' });
+            return invalid(res, 'The requested page is too large.');
         }
     } else if (hasOffset) {
         offset = parseInteger(rawOffset);
         if (offset === null) {
-            return res.status(400).json({
-                message: 'The offset must be a non-negative integer.',
-            });
+            return invalid(res, 'The offset must be a non-negative integer.');
         }
     }
 

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { fail } from '../db/transaction.js';
 import { compareToPattern } from '../util/validations.js';
 
-// Idempotency-Key support (see db/migrations/016_idempotency_keys.sql). The first request stores its
+// Idempotency-Key support (table idempotency_keys). The first request stores its
 // response in the same transaction as its effects; a retry with the same key replays that response
 // instead of repeating the work. Keys are per user and per scope.
 
@@ -9,6 +10,9 @@ export const readIdempotencyKey = (req) => {
     const value = req.get('idempotency-key');
     return typeof value === 'string' && compareToPattern(value, 'idempotency_key') ? value : null;
 };
+
+export const hasMalformedIdempotencyKey = (req) => req.get('idempotency-key') !== undefined && !readIdempotencyKey(req);
+export const malformedKey = () => fail(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key must be 8-100 letters, digits, or _ . : -');
 
 export const hashRequest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

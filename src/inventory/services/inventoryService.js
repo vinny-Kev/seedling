@@ -2,7 +2,7 @@ import { pool } from '../../db/pool.js';
 import { fail, send, withTransaction } from '../../db/transaction.js';
 import { auditLog } from '../../audit_logs/auditLog.js';
 import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
-import { beginIdempotent, finishIdempotent, hashRequest, readIdempotencyKey } from '../../identity/idempotency.js';
+import { beginIdempotent, finishIdempotent, hashRequest, hasMalformedIdempotencyKey, malformedKey, readIdempotencyKey } from '../../identity/idempotency.js';
 import { paginationResult } from '../../middleware/fetch/paginationMiddleware.js';
 import { resolvePagination } from '../../util/pagination/paginationDefaults.js';
 import { parsePositiveId } from '../../util/validations.js';
@@ -20,15 +20,13 @@ const movementView = (row) => ({
 export const recordStockMovementService = async (req, res) => {
     const productId = parsePositiveId(req.params.product_id);
     if (!productId) return send(res, productNotFound());
-    if (req.get('idempotency-key') !== undefined && !readIdempotencyKey(req)) {
-        return send(res, fail(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key must be 8-100 letters, digits, or _ . : -'));
-    }
+    if (hasMalformedIdempotencyKey(req)) return send(res, malformedKey());
     const { type, quantity, reason } = req.body;
 
     return send(res, await withTransaction(async (client) => {
         // A retried request with the same key replays the first response instead of moving stock twice.
         const key = readIdempotencyKey(req);
-        const idempotency = { userId: req.user.id, scope: `movement:${productId}`, key };
+        const idempotency = { userId: req.user.id, scope: `movement:${req.tenant.id}:${productId}`, key };
         if (key) {
             const state = await beginIdempotent(client, { ...idempotency, requestHash: hashRequest(req.body) });
             if (state.replay) return state.replay;
@@ -68,7 +66,8 @@ export const recordStockMovementService = async (req, res) => {
     }));
 };
 
-// GET /:tenant_id/products/:product_id/movements: the product's history, newest first.
+// GET /:tenant_id/products/:product_id/movements: the product's history, newest first. Ids are assigned under the row lock, so
+// id order is ledger order; created_at is the transaction's start time and is not.
 export const listStockMovementsService = async (req, res) => {
     const productId = parsePositiveId(req.params.product_id);
     const exists = productId && (await pool.query('SELECT 1 FROM products WHERE tenant_id = $1 AND id = $2', [req.tenant.id, productId])).rowCount;
@@ -78,7 +77,7 @@ export const listStockMovementsService = async (req, res) => {
     const { total } = (await pool.query('SELECT COUNT(*)::int AS total FROM inventory_movements WHERE tenant_id = $1 AND product_id = $2', params)).rows[0];
     const rows = await pool.query(
         `SELECT m.*, u.full_name AS actor FROM inventory_movements m JOIN users u ON u.id = m.actor_user_id
-         WHERE m.tenant_id = $1 AND m.product_id = $2 ORDER BY m.created_at DESC, m.id DESC LIMIT $3 OFFSET $4`,
+         WHERE m.tenant_id = $1 AND m.product_id = $2 ORDER BY m.id DESC LIMIT $3 OFFSET $4`,
         [...params, page.limit, page.offset]);
     return res.status(200).json({
         data: rows.rows.map((row) => ({ ...movementView(row), actor: row.actor })),

@@ -92,6 +92,14 @@ describe('tenancy, membership and isolation', () => {
         assert.equal((await t.operator.get(t.url)).status, 404);
     });
 
+    test('a disabled admin does not count as the admin a tenant keeps', async () => {
+        const t = await app.tenant();
+        assert.equal((await t.admin.patch(`${t.url}/members/${t.operator.id}`, { role: 'admin' })).status, 200);
+        await app.pool.query('UPDATE users SET is_disabled = true WHERE id = $1', [t.operator.id]);
+        assert.equal((await t.admin.delete(`${t.url}/members/${t.admin.id}`)).body.error.code, 'LAST_ADMIN');
+        assert.equal((await t.admin.delete(`${t.url}/members/${t.operator.id}`)).status, 204);
+    });
+
     test('two admins demoting each other at once leave one admin', async () => {
         const t = await app.tenant();
         assert.equal((await t.admin.patch(`${t.url}/members/${t.operator.id}`, { role: 'admin' })).status, 200);

@@ -67,6 +67,9 @@ describe('inventory movements', () => {
         // Each movement saw the quantity its predecessor left.
         const { rows } = await app.pool.query('SELECT delta, quantity_after FROM inventory_movements WHERE product_id = $1 ORDER BY id', [product.id]);
         rows.reduce((previous, row) => { assert.equal(row.quantity_after, previous + row.delta); return row.quantity_after; }, 0);
+        // The API lists the newest first in that same order, not in the order the transactions happened to start.
+        const history = (await t.operator.get(`${product.url}/movements?limit=20`)).body.data;
+        history.slice(0, -1).forEach((m, i) => assert.equal(m.quantityAfter - m.delta, history[i + 1].quantityAfter));
     });
 
     test('a retried request with the same Idempotency-Key moves stock once', async () => {
@@ -80,6 +83,17 @@ describe('inventory movements', () => {
         assert.deepEqual([reused.status, reused.body.error.code], [422, 'IDEMPOTENCY_KEY_REUSED']);
         assert.equal((await move(t.operator, product, 'stock_out', 1, { 'idempotency-key': 'short' })).status, 400);
         await assertLedger(product, 6);
+    });
+
+    test('a replay is confined to the tenant the key was used in', async () => {
+        const product = await app.product(t, { stock: 5 });
+        const other = await app.tenant();
+        assert.equal((await t.admin.post(`${other.url}/members`, { email: other.operator.email })).status, 404);
+        assert.equal((await other.admin.post(`${other.url}/members`, { email: t.admin.email })).status, 201);
+        const headers = { 'idempotency-key': 'cross-tenant-3003' };
+        assert.equal((await move(t.admin, product, 'stock_out', 1, headers)).status, 201);
+        const elsewhere = await t.admin.post(`${other.url}/products/${product.id}/movements`, { type: 'stock_out', quantity: 1, reason: 'test' }, headers);
+        assert.equal(elsewhere.status, 404);
     });
 
     test('a failed request does not consume its Idempotency-Key', async () => {

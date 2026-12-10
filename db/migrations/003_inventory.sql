@@ -24,6 +24,6 @@ CREATE TABLE inventory_movements (
     FOREIGN KEY (tenant_id, product_id) REFERENCES inventory_balances (tenant_id, product_id),
     CHECK ((movement_type = 'stock_in' AND delta > 0) OR (movement_type = 'stock_out' AND delta < 0) OR movement_type = 'adjustment')
 );
-CREATE INDEX idx_inventory_movements_product ON inventory_movements (tenant_id, product_id, created_at DESC, id DESC);
+CREATE INDEX idx_inventory_movements_product ON inventory_movements (tenant_id, product_id, id DESC);
 CREATE TRIGGER inventory_movements_append_only BEFORE UPDATE OR DELETE ON inventory_movements
     FOR EACH ROW EXECUTE FUNCTION reject_history_change();

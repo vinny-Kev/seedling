@@ -94,9 +94,11 @@ export const removeTenantMember = async (req, res) => {
         const target = await findMember(client, req.tenant.id, userId);
         if (!target) return notFound();
         if (target.membership_role === 'admin') {
-            const { admins } = (await client.query(
-                `SELECT COUNT(*)::int AS admins FROM tenant_members WHERE tenant_id = $1 AND membership_role = 'admin'`, [req.tenant.id])).rows[0];
-            if (admins <= 1) return fail(409, 'LAST_ADMIN', 'A tenant must keep at least one admin. Promote another member first.');
+            const others = await client.query(
+                `SELECT 1 FROM tenant_members tm JOIN users u ON u.id = tm.user_id
+                 WHERE tm.tenant_id = $1 AND tm.user_id <> $2 AND tm.membership_role = 'admin' AND u.is_disabled = false`,
+                [req.tenant.id, userId]);
+            if (!others.rowCount) return fail(409, 'LAST_ADMIN', 'A tenant must keep at least one admin. Promote another member first.');
         }
         await client.query('DELETE FROM tenant_members WHERE tenant_id = $1 AND user_id = $2', [req.tenant.id, userId]);
         await audit(client, req, 'REMOVE TENANT MEMBER', userId, target.membership_role, null);

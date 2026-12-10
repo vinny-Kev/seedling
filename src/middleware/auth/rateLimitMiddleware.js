@@ -27,3 +27,10 @@ export const tenantCreationLimiter = limiter({
     keyGenerator: (req) => `user:${req.user.id}`,
     validate: { keyGeneratorIpFallback: false },
 });
+
+// Adding by email tells the caller whether an account exists, so the number of tries is bounded.
+export const memberAddLimiter = limiter({
+    windowMs: 60 * 60 * 1000, limit: 30,
+    keyGenerator: (req) => `user:${req.user.id}`,
+    validate: { keyGeneratorIpFallback: false },
+});

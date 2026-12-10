@@ -26,6 +26,9 @@ try {
     const target = `${new URL(config.database.connectionString).hostname}/${database}`;
     console.log(`Target database: ${target}`);
 
+    // Taken before reading what is applied, so two runners cannot both see a migration as pending.
+    if (command === 'apply') await client.query('SELECT pg_advisory_lock(727001)');
+
     const hasTable = (await client.query(`SELECT to_regclass('public.schema_migrations') AS name`)).rows[0].name !== null;
     const applied = hasTable ? (await client.query('SELECT version, name, checksum, applied_at FROM schema_migrations ORDER BY version')).rows : [];
     const files = listMigrationFiles(directory);
@@ -46,7 +49,6 @@ try {
         if (plan.drifted.length || plan.missing.length) { console.error('Refusing to apply: resolve drift/missing files first.'); await exitWith(1); }
         if (!flag('execute')) { console.log(`Dry run: would apply ${plan.pending.length} migration(s). Re-run with --execute --confirm-database ${database}.`); await exitWith(0); }
         if (!confirmed) { console.error(`--confirm-database must equal "${database}".`); await exitWith(1); }
-        await client.query('SELECT pg_advisory_lock(727001)');
         await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
             version text PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
         for (const file of plan.pending) {

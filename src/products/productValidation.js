@@ -11,7 +11,7 @@ export const parseProduct = (body, { partial }) => {
     const values = {};
     if (!partial || body.sku !== undefined) {
         const sku = text(body.sku, 64)?.toUpperCase();
-        if (!sku || !compareToPattern(sku, 'sku')) return { error: 'sku must be 1-64 letters and digits, optionally separated by single hyphens.' };
+        if (!sku || sku.length > 64 || !compareToPattern(sku, 'sku')) return { error: 'sku must be 1-64 letters and digits, optionally separated by single hyphens.' };
         values.sku = sku;
     }
     if (!partial || body.name !== undefined) {
@@ -38,8 +38,8 @@ export const parseProduct = (body, { partial }) => {
         values.archived = body.archived;
     }
     if (body.updatedAt !== undefined) {
-        if (typeof body.updatedAt !== 'string' || Number.isNaN(Date.parse(body.updatedAt))) return { error: 'updatedAt must be a timestamp.' };
-        values.updatedAt = body.updatedAt;
+        if (typeof body.updatedAt !== 'string' || !compareToPattern(body.updatedAt, 'timestamp') || Number.isNaN(Date.parse(body.updatedAt))) return { error: 'updatedAt must be a timestamp.' };
+        values.updatedAt = new Date(body.updatedAt).toISOString();
     }
     return { values };
 };

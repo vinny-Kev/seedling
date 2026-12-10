@@ -21,11 +21,13 @@ const constraints = {
 };
 
 export const errorHandler = (error, req, res, _next) => {
-    const known = constraints[error.constraint];
-    const [status, code, message] = known
-        ?? (error.type === 'entity.too.large' ? [413, 'PAYLOAD_TOO_LARGE', 'Request payload is too large.']
-            : error.status === 400 ? [400, 'BAD_REQUEST', 'Request could not be parsed.']
-                : [500, 'INTERNAL_SERVER_ERROR', 'An unexpected error occurred.']);
+    const [status, code, message] = constraints[error.constraint]
+        // SQLSTATE class 22 (data exception): a NUL byte, an impossible date, a value too long for its column.
+        ?? (error.code?.startsWith('22') ? [400, 'INVALID_INPUT', 'The request contains a value that cannot be stored.']
+            : error.type === 'entity.too.large' ? [413, 'PAYLOAD_TOO_LARGE', 'Request payload is too large.']
+                // The body parser tags its own errors with `type` and a 4xx status.
+                : error.type && error.status < 500 ? [error.status, 'BAD_REQUEST', 'Request could not be parsed.']
+                    : [500, 'INTERNAL_SERVER_ERROR', 'An unexpected error occurred.']);
 
     // Do not log the error message, request body, SQL, headers, or environment values.
     if (status >= 500) {

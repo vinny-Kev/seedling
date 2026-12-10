@@ -3,7 +3,7 @@ import { fail, send, withTransaction } from '../../db/transaction.js';
 import { auditLog } from '../../audit_logs/auditLog.js';
 import { composeAuditLogs } from '../../audit_logs/auditLogService.js';
 import { compareToPattern, hasOnlyKeys, text } from '../../util/validations.js';
-import { beginIdempotent, finishIdempotent, hashRequest, readIdempotencyKey } from '../../identity/idempotency.js';
+import { beginIdempotent, finishIdempotent, hashRequest, hasMalformedIdempotencyKey, malformedKey, readIdempotencyKey } from '../../identity/idempotency.js';
 
 const view = (row, membershipRole) => ({ id: Number(row.id), name: row.name, slug: row.slug, membershipRole, createdAt: row.created_at, updatedAt: row.updated_at });
 
@@ -14,6 +14,7 @@ export const createTenant = async (req, res) => {
     if (!hasOnlyKeys(req.body, ['name', 'slug']) || !name || !slug || !compareToPattern(slug, 'slug')) {
         return send(res, fail(400, 'INVALID_TENANT', 'Provide a name (1-255 characters) and a lowercase slug (3-100 characters, letters, digits and single hyphens).'));
     }
+    if (hasMalformedIdempotencyKey(req)) return send(res, malformedKey());
     return send(res, await withTransaction(async (client) => {
         // A retried submission (same Idempotency-Key) replays the first response instead of creating a second company.
         const key = readIdempotencyKey(req);

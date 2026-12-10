@@ -11,7 +11,11 @@ try {
     process.exit(1);
 }
 
-const server = createApp().listen(config.port, config.host, () => {
+const server = createApp().listen(config.port, config.host, (error) => {
+    if (error) {
+        logger.error('server_listen_failed', { code: error.code });
+        process.exit(1);
+    }
     logger.info('server_listening', { host: config.host, port: config.port, environment: config.nodeEnv });
 });
 
