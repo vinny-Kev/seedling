@@ -35,8 +35,10 @@ The filtered history shows the same flow from Bean: pull requests from `kevin-de
 | Secret scan | gitleaks over the commits this change adds |
 | Migrations, tests and dependency audit | schema from scratch, the full test suite on PostgreSQL 17, `npm audit` |
 
-**CI is a gate only if branches require it.** Branch protection is not enabled yet (GitHub does not offer it for
-private repositories on the free plan), so today this is a convention that CI reports on.
+**CI is a gate only if branches require it.** `main`, `main-staging` and `staging` are protected: changes arrive by
+pull request, all three jobs must pass, force pushes and deletion are blocked, and the rules apply to the owner
+too. Review approval is not required, since there is one maintainer. Branches need not be up to date before
+merging: promotion by merge commit would otherwise require merging `main` back before every release.
 
 `npm run hooks:install` adds a pre-push hook that runs the guardrails on the commits being pushed.
 
